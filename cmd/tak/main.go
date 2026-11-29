@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
 
 	"github.com/satyapanigrahy/taksha"
@@ -22,7 +23,18 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/scaffold"
 )
 
-var version = "0.1.0-dev"
+var version = "dev"
+
+// init fills in the version for `go install …@v0.1.2` builds, which do not get
+// the release ldflags but do record the module version in the binary.
+func init() {
+	if version != "dev" {
+		return
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" && bi.Main.Version != "(devel)" {
+		version = strings.TrimPrefix(bi.Main.Version, "v")
+	}
+}
 
 const usage = `tak: take a service from code to cloud, with your approval at every gate.
 
