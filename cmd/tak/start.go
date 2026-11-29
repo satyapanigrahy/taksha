@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/satyapanigrahy/taksha/internal/agent"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 )
@@ -37,13 +38,12 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var args []string
-	var plan []string
+	var args, plan, then []string
 	switch choice {
 	case "1", "new":
 		args, plan, err = askNew(a)
 	case "2", "existing":
-		args, plan, err = askExisting(a)
+		args, plan, then, err = askExisting(a)
 	default:
 		return fmt.Errorf("please choose 1 or 2, not %q", choice)
 	}
@@ -65,10 +65,24 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		return nil
 	}
 	fmt.Fprintln(out)
-	return runCLI(args, in, out)
+	if err := runCLI(args, in, out); err != nil || then == nil {
+		return err
+	}
+	// The change is coded and tested: go on to the PR from inside the clone.
+	if err := os.Chdir(then[0]); err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	return runCLI(then[1:], in, out)
 }
 
 func askNew(a asker) ([]string, []string, error) {
+	fmt.Fprintln(a.out, "Describe the service you want. An AI coding agent builds it on a feature branch;")
+	fmt.Fprintln(a.out, "nothing is pushed until you approve. Leave empty for the plain starter template.")
+	prompt, err := a.ask("Your prompt", "")
+	if err != nil {
+		return nil, nil, err
+	}
 	name, err := a.ask("Service name (e.g. orders-api)", "")
 	if err != nil {
 		return nil, nil, err
@@ -103,6 +117,10 @@ func askNew(a asker) ([]string, []string, error) {
 		fmt.Sprintf("Create %s with a Spring Boot 3 / Java 21 service (package %s, port %s)", filepath.Join(".", name), group, port),
 		"Give main only an empty first commit, and commit the code on " + branch,
 	}
+	if prompt != "" {
+		args = append(args, "--prompt", prompt)
+		plan = append(plan, fmt.Sprintf("Ask you, then let %s build your prompt on %s and commit it", agent.Name(), branch))
+	}
 	if owner != "" {
 		args = append(args, "--github", owner)
 		plan = append(plan,
@@ -116,25 +134,27 @@ func askNew(a asker) ([]string, []string, error) {
 	return args, plan, nil
 }
 
-func askExisting(a asker) ([]string, []string, error) {
+func askExisting(a asker) ([]string, []string, []string, error) {
 	repo, err := a.ask("Repository URL (e.g. https://github.com/you/orders-api)", "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if repo == "" {
-		return nil, nil, errors.New("a repository URL is needed")
+		return nil, nil, nil, errors.New("a repository URL is needed")
 	}
 	base, err := a.ask("Base branch to start from", "main")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	desc, err := a.ask("What will you change? (a few words)", "")
+	fmt.Fprintln(a.out, "Describe the change you want. An AI coding agent makes it on a new branch;")
+	fmt.Fprintln(a.out, "nothing is pushed until you approve. Leave empty to make the change yourself.")
+	desc, err := a.ask("Your prompt", "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	ticket, err := a.ask("Ticket id (optional)", "")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	suggested := ""
 	if desc != "" {
@@ -142,10 +162,10 @@ func askExisting(a asker) ([]string, []string, error) {
 	}
 	branch, err := a.ask("New branch name", suggested)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := gitflow.ValidBranch(branch); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	dir := strings.TrimSuffix(filepath.Base(repo), ".git")
 	if _, err := os.Stat(dir); err == nil {
@@ -153,11 +173,21 @@ func askExisting(a asker) ([]string, []string, error) {
 	}
 	args := []string{"change", "start", "--repo", repo, "--base", base, "--branch", branch, "--dir", dir}
 	plan := []string{
-		fmt.Sprintf("Stop at the branch gate; after `tak approve`, clone %s into %s", repo, dir),
+		fmt.Sprintf("Ask you, then clone %s into %s", repo, dir),
 		fmt.Sprintf("Create branch %s from %s", branch, base),
-		"Then you make the change, run `tak test` and `tak change pr`",
 	}
-	return args, plan, nil
+	if desc == "" {
+		plan = append(plan, "Then you make the change, run `tak test` and `tak change pr`")
+		return args, plan, nil, nil
+	}
+	args = append(args, "--prompt", desc)
+	plan = append(plan,
+		fmt.Sprintf("Ask you, then let %s make your change and commit it on %s", agent.Name(), branch),
+		"Build and run the tests locally, with coverage",
+		fmt.Sprintf("Ask you before opening a PR from %s into %s, then post Taksha's review on it", branch, base),
+		"Merging stays with you: review the PR, then `tak change merge <number>`")
+	then := []string{dir, "change", "pr", "--base", base, "--title", agent.Subject(desc), "--body", "Opened by Taksha from this prompt:\n\n" + desc}
+	return args, plan, then, nil
 }
 
 type asker struct {

@@ -16,6 +16,7 @@ import (
 	"strings"
 
 	"github.com/satyapanigrahy/taksha"
+	"github.com/satyapanigrahy/taksha/internal/agent"
 	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/doctor"
 	"github.com/satyapanigrahy/taksha/internal/gate"
@@ -43,8 +44,8 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 
 Usage:
   tak                 (or tak start) asks: new or existing service? Then shows the plan
-  tak new <name> [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
-  tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>]
+  tak new <name> [--prompt "what to build"] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
+  tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
   tak pipeline        (phase 2)
@@ -56,7 +57,7 @@ Usage:
   tak status
   tak version
 
-Gated steps (branch, repo, pr, merge, apply, destroy) never act on the first run.
+Gated steps (branch, code, repo, pr, merge, apply, destroy) never act on the first run.
 They show what they will do and wait. You decide with "tak approve" or
 "tak reject" (in the guided tak on your own terminal, just answer y or n).
 Destroy also asks you to type the service name.
@@ -182,6 +183,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	tmpl := fs.String("template", "spring-boot", "service template")
 	featBranch := fs.String("branch", "", "feature branch for the first code (default feature/scaffold-<name>)")
 	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
+	prompt := fs.String("prompt", "", "describe the service; an AI coding agent builds it on the feature branch")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -191,6 +193,11 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	}
 	name := pos[0]
 	dest := filepath.Join(*dir, name)
+	if *prompt != "" {
+		if err := agent.Check(); err != nil {
+			return err
+		}
+	}
 	if *featBranch == "" {
 		*featBranch = "feature/scaffold-" + name
 	}
@@ -201,9 +208,13 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	r := &run.Runner{Dir: dest, Out: out, DryRun: c.dryRun}
+	g, err := c.gate(out, full)
+	if err != nil {
+		return err
+	}
 	// With --github, an existing service folder (from an earlier `tak new`,
 	// or the approved re-run) is published as it is instead of re-scaffolded.
-	if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil && *owner != "" {
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil && (*owner != "" || *prompt != "") {
 		fmt.Fprintf(out, "Using the existing service in %s.\n", dest)
 	} else {
 		files, err := scaffold.Render(taksha.Templates, "templates/"+*tmpl, dest, scaffold.Options{Name: name, Group: *group, Port: *port})
@@ -225,7 +236,19 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 			}
 		}
 	}
+	if *prompt != "" {
+		if err := codeWithAgent(g, r, out, dest, *prompt, *featBranch, true); err != nil {
+			return err
+		}
+	}
 	if *owner == "" {
+		if *prompt != "" && !*skipTests {
+			tr, err := runTests(dest, out, c.dryRun)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "\nYour code is ready on %s%s.\n", *featBranch, tr.summary())
+		}
 		fmt.Fprintf(out, "Local repository ready on branch %s (main has only an empty first commit).\n", *featBranch)
 		fmt.Fprintln(out, "Re-run with --github <owner> to publish it and open a PR into main.")
 		return nil
@@ -243,10 +266,6 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("%s is on %q: %w. Move the code to a feature branch first (git switch -c feature/scaffold-%s)", dest, cur, err, name)
 		}
 		branch = cur
-	}
-	g, err := c.gate(out, full)
-	if err != nil {
-		return err
 	}
 	repo := *owner + "/" + name
 
@@ -406,6 +425,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	title := fs.String("title", "", "pull request title")
 	body := fs.String("body", "Opened by Taksha. Review, comment, and approve when ready.", "pull request body")
 	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
+	prompt := fs.String("prompt", "", "describe the change; an AI coding agent makes it on the new branch")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -421,7 +441,15 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if *repo == "" || *base == "" {
 			return errors.New("--repo and --base are required")
 		}
+		if *prompt != "" {
+			if err := agent.Check(); err != nil {
+				return err
+			}
+		}
 		if *branch == "" {
+			if *desc == "" && *prompt != "" {
+				*desc = *prompt
+			}
 			if *desc == "" {
 				return errors.New("give --branch, or --desc (and optionally --ticket) to get a suggested name")
 			}
@@ -437,7 +465,22 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := f.Start(*repo, *base, *branch, *dir); err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Ready: make your changes in %s, run the tests, then `tak change pr --base %s --title ...`.\n", *dir, *base)
+		if *prompt == "" {
+			fmt.Fprintf(out, "Ready: make your changes in %s, run the tests, then `tak change pr --base %s --title ...`.\n", *dir, *base)
+			return nil
+		}
+		r := &run.Runner{Dir: *dir, Out: out, DryRun: c.dryRun}
+		if err := codeWithAgent(g, r, out, *dir, *prompt, *branch, false); err != nil {
+			return err
+		}
+		if !*skipTests {
+			tr, err := runTests(*dir, out, c.dryRun)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(out, "\nYour change is ready on %s%s.\n", *branch, tr.summary())
+		}
+		fmt.Fprintf(out, "Next: cd %s, look at the change (git show), then `tak change pr --base %s --title ...`.\n", *dir, *base)
 		return nil
 	case "pr":
 		if *base == "" || *title == "" {
@@ -598,5 +641,68 @@ func cmdDoctor(out io.Writer) error {
 	if n := doctor.Report(out, doctor.Run(doctor.System(dir))); n > 0 {
 		return fmt.Errorf("%d required check(s) failed", n)
 	}
+	return nil
+}
+
+// codeWithAgent stops at the code gate, then lets the AI coding agent turn the
+// prompt into code in dir and commits the result on the feature branch. A
+// re-run (after a later gate is approved) finds the commit and skips this.
+func codeWithAgent(g *gate.Gate, r *run.Runner, out io.Writer, dir, prompt, branch string, newService bool) error {
+	id := agent.ID(prompt)
+	if !r.DryRun {
+		if log, _ := r.Output("git", "log", "--format=%B", "-n", "50"); strings.Contains(log, agent.Trailer+": "+id) {
+			fmt.Fprintf(out, "The code for this prompt is already on %s.\n", branch)
+			return nil
+		}
+	}
+	if err := agent.Check(); err != nil {
+		return err
+	}
+	kind, testCmd := "", ""
+	if p, ok := project.Detect(dir); ok {
+		kind, testCmd = p.Kind, strings.Join(p.Test, " ")
+	}
+	if err := g.Ask(gate.Request{
+		Step:  "code",
+		Title: "Let " + agent.Name() + " write code for your prompt in " + dir + " on " + branch,
+		Details: []string{
+			"Prompt: " + agent.Subject(prompt),
+			"The agent may only edit files in " + dir + "; it cannot push, open PRs or merge",
+			"Taksha commits the result on " + branch + "; nothing leaves your machine at this step",
+		},
+		Ref: dir + ":" + id,
+	}); err != nil {
+		return err
+	}
+	if r.DryRun {
+		fmt.Fprintf(out, "$ %s (coding agent) in %s\n", agent.Name(), dir)
+		return nil
+	}
+	before, _ := r.Output("git", "rev-parse", "HEAD")
+	fmt.Fprintf(out, "\n%s is writing the code. This can take a few minutes.\n", agent.Name())
+	if err := agent.Run(dir, agent.Instructions(prompt, kind, branch, testCmd, newService), out); err != nil {
+		return err
+	}
+	if cur, _ := r.Output("git", "rev-parse", "--abbrev-ref", "HEAD"); cur != branch {
+		return fmt.Errorf("the agent left %s on %q instead of %s; check it before going on", dir, cur, branch)
+	}
+	if err := r.Run("git", "add", "-A"); err != nil {
+		return err
+	}
+	dirty, _ := r.Output("git", "status", "--porcelain")
+	after, _ := r.Output("git", "rev-parse", "HEAD")
+	msg := []string{"commit", "-m", agent.Subject(prompt), "-m", prompt, "-m", agent.Trailer + ": " + id}
+	switch {
+	case dirty != "":
+	case after != before: // the agent committed its own work; mark it
+		msg = append(msg, "--allow-empty")
+	default:
+		return errors.New("the coding agent made no changes; try a clearer prompt")
+	}
+	if err := r.Run("git", msg...); err != nil {
+		return err
+	}
+	stat, _ := r.Output("git", "diff", "--shortstat", before+"..HEAD")
+	fmt.Fprintf(out, "Committed the agent's work on %s: %s\n", branch, strings.TrimSpace(stat))
 	return nil
 }

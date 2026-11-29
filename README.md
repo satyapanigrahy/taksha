@@ -35,6 +35,7 @@ $ tak approve        # merges PR 7
 | Gate | What you see before you approve |
 | --- | --- |
 | branch | repo, base branch, new branch name |
+| code | your prompt, and the folder and branch the AI agent may edit |
 | repo | the GitHub repository to create |
 | pr | branch into main, test result and coverage; then Taksha posts its review on the PR |
 | merge | PR, diff summary, green checks |
@@ -57,6 +58,10 @@ irm https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.ps1 | i
 go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
+
+# Describe it in plain English. An AI coding agent (Claude Code by default,
+# or set TAKSHA_AGENT) writes the code on a feature branch, after you approve.
+tak new orders-api --prompt "Orders API with create, list and get, validation and tests" --github you
 
 # Not sure which command? Just run tak. It asks "new or existing service?",
 # asks a few questions, shows the plan, and stops at the gate as usual.

@@ -123,6 +123,11 @@ func Run(e Env) []Check {
 		cs = append(cs, c)
 	}
 
+	agentBin := "claude"
+	if v := strings.Fields(os.Getenv("TAKSHA_AGENT")); len(v) > 0 {
+		agentBin = v[0]
+	}
+	tool(agentBin, Optional, "needed for --prompt (AI writes the code): npm install -g @anthropic-ai/claude-code, or set TAKSHA_AGENT", "--version")
 	tool("docker", Optional, "needed for deploy: https://docs.docker.com/get-docker/", "--version")
 	tool("terraform", Optional, "needed for deploy: https://developer.hashicorp.com/terraform/install", "version")
 	tool("aws", Optional, "needed to deploy to AWS: https://aws.amazon.com/cli/", "--version")
