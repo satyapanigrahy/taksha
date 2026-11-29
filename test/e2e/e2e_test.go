@@ -47,6 +47,13 @@ type env struct {
 	vars  []string
 }
 
+// fakeAgent stands in for Claude Code: it records the prompt and writes a file.
+const fakeAgent = `#!/bin/sh
+echo "$*" >> "$FAKE_AGENT_LOG"
+[ -n "$FAKE_AGENT_NOOP" ] && exit 0
+echo "built by the agent" > AGENT_NOTES.md
+`
+
 const fakeGH = `#!/bin/sh
 # Fake gh: records every call, succeeds unless told otherwise.
 echo "$*" >> "$FAKE_GH_LOG"
@@ -71,10 +78,13 @@ func newEnv(t *testing.T) *env {
 	bin := filepath.Join(root, "bin")
 	must(t, os.MkdirAll(bin, 0o755))
 	must(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755))
+	must(t, os.WriteFile(filepath.Join(bin, "fake-agent"), []byte(fakeAgent), 0o755))
 	e := &env{t: t, root: root, ghLog: filepath.Join(root, "gh.log")}
 	e.vars = append(os.Environ(),
 		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"FAKE_GH_LOG="+e.ghLog,
+		"FAKE_AGENT_LOG="+filepath.Join(root, "agent.log"),
+		"TAKSHA_AGENT=fake-agent",
 		"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
 		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=",
@@ -626,7 +636,7 @@ func (e *env) takIn(dir, input string, args ...string) result {
 func TestStartNewServiceAsksThenScaffolds(t *testing.T) {
 	e := newEnv(t)
 	// new, name, default group, port 9090, default branch, no GitHub owner, go ahead
-	r := e.takIn("", "1\nbilling-api\n\n9090\n\n\n\n", "start")
+	r := e.takIn("", "1\n\nbilling-api\n\n9090\n\n\n\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "what are we working on?", "Here is what tak will do:",
 		"Command: tak new billing-api --group com.example --port 9090 --branch feature/scaffold-billing-api", "Created billing-api")
@@ -645,7 +655,12 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	if exists(e, "orders") {
 		t.Fatal("nothing may be cloned before approval")
 	}
-	wantCode(t, e.tak("", "approve"), 0)
+	r = e.tak("", "approve")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: code ==", "Prompt: Add retry")
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the agent's work")
 	if got := e.git("orders", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/pay-42-add-retry" {
 		t.Fatalf("branch = %q", got)
 	}
@@ -653,7 +668,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 
 func TestStartSayNoChangesNothing(t *testing.T) {
 	e := newEnv(t)
-	r := e.takIn("", "1\nbilling-api\n\n\n\n\nn\n", "start")
+	r := e.takIn("", "1\n\nbilling-api\n\n\n\n\nn\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Stopped. Nothing was changed.")
 	if exists(e, "billing-api") {
@@ -698,18 +713,102 @@ func TestStartInTerminalAsksAtEachGate(t *testing.T) {
 		t.Skip("script not installed")
 	}
 	repo := e.remote("orders")
-	// existing, repo, base, description, ticket, branch, go ahead, approve the branch gate
-	input := "2\n" + repo + "\n\nAdd retry\n\n\ny\ny\n"
+	// existing, repo, base, prompt, ticket, branch, go ahead, then y at the branch, code and pr gates
+	input := "2\n" + repo + "\n\nAdd retry\n\n\ny\ny\ny\ny\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
-	wantOut(t, r, "== Gate: branch ==", "Approve this step? (y/n)")
+	wantOut(t, r, "== Gate: branch ==", "== Gate: code ==", "Committed the agent's work", "== Gate: pr ==", "Posted Taksha's review")
+	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/add-retry --title Add retry") {
+		t.Fatalf("PR not opened from the prompt: %s\n%s", e.ghCalls(), r.out)
+	}
+	if strings.Contains(e.ghCalls(), "pr merge") {
+		t.Fatal("merge must stay manual")
+	}
 	if got := e.git("orders", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/add-retry" {
 		t.Fatalf("branch = %q\n%s", got, r.out)
 	}
-	if exists(e, ".taksha/pending.json") {
+	if exists(e, ".taksha/pending.json") || exists(e, "orders/.taksha/pending.json") {
 		t.Fatal("a terminal approval must not leave a pending request")
 	}
 	log, _ := os.ReadFile(filepath.Join(e.root, ".taksha", "log.jsonl"))
 	if !strings.Contains(string(log), "(terminal)") {
 		t.Fatalf("terminal approval not audited: %s", log)
 	}
+}
+
+func (e *env) agentRuns() int {
+	b, _ := os.ReadFile(filepath.Join(e.root, "agent.log"))
+	return strings.Count(string(b), "Rules:")
+}
+
+func TestNewWithPromptStopsAtCodeGateThenAgentCodes(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new", "orders-api", "--prompt", "An orders API with create and list endpoints", "--skip-tests")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: code ==", "Let fake-agent write code", "Prompt: An orders API")
+	if e.agentRuns() != 0 {
+		t.Fatal("the agent must not run before approval")
+	}
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the agent's work on feature/scaffold-orders-api")
+	if e.agentRuns() != 1 || !exists(e, "orders-api/AGENT_NOTES.md") {
+		t.Fatalf("agent did not run once: %d", e.agentRuns())
+	}
+	log := e.git("orders-api", "log", "-1", "--format=%B")
+	if !strings.Contains(log, "Taksha-Prompt: ") || !strings.Contains(log, "An orders API") {
+		t.Fatalf("commit lacks the prompt trailer: %s", log)
+	}
+	if files := e.git("orders-api", "ls-tree", "-r", "--name-only", "main"); files != "" {
+		t.Fatalf("main must stay empty: %s", files)
+	}
+	b, _ := os.ReadFile(filepath.Join(e.root, "agent.log"))
+	if !strings.Contains(string(b), "Do not run git commit, git push, gh") {
+		t.Fatalf("agent did not get the rules: %s", b)
+	}
+}
+
+func TestNewWithPromptAndGithubRunsAgentOnce(t *testing.T) {
+	e := newEnv(t)
+	wantCode(t, e.tak("", "new", "orders-api", "--prompt", "Orders API", "--github", "acme", "--skip-tests"), 3) // code gate
+	r := e.tak("", "approve")
+	wantCode(t, r, 3) // repo gate
+	wantOut(t, r, "== Gate: repo ==")
+	r = e.tak("", "approve")
+	wantCode(t, r, 3) // pr gate
+	wantOut(t, r, "The code for this prompt is already on", "== Gate: pr ==")
+	wantCode(t, e.tak("", "approve"), 0)
+	if e.agentRuns() != 1 {
+		t.Fatalf("agent must run exactly once, ran %d times", e.agentRuns())
+	}
+	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/scaffold-orders-api") {
+		t.Fatalf("no PR: %s", e.ghCalls())
+	}
+}
+
+func TestChangeStartWithPromptCodesAndTests(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	args := []string{"change", "start", "--repo", repo, "--base", "main", "--branch", "feature/notes", "--prompt", "Add release notes"}
+	wantCode(t, e.tak("", args...), 3) // branch gate
+	r := e.tak("", "approve")
+	wantCode(t, r, 3) // code gate
+	wantOut(t, r, "== Gate: code ==")
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the agent's work on feature/notes", "Tests passed", "Your change is ready on feature/notes", "tak change pr")
+	if !exists(e, "calc/AGENT_NOTES.md") || e.agentRuns() != 1 {
+		t.Fatal("agent did not make the change")
+	}
+}
+
+func TestPromptAgentMissingOrIdle(t *testing.T) {
+	e := newEnv(t)
+	r := e.takWith("", []string{"TAKSHA_AGENT=no-such-agent"}, "new", "a-api", "--prompt", "x", "--skip-tests")
+	wantCode(t, r, 1)
+	wantOut(t, r, "no-such-agent")
+
+	wantCode(t, e.tak("", "new", "b-api", "--prompt", "do nothing", "--skip-tests"), 3)
+	r = e.takWith("", []string{"FAKE_AGENT_NOOP=1"}, "approve")
+	wantCode(t, r, 1)
+	wantOut(t, r, "made no changes")
 }

@@ -12,6 +12,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | Gate | Command | What the human must see first |
 | --- | --- | --- |
 | branch | `tak change start` | repo, base branch, new branch name |
+| code | `tak new --prompt`, `tak change start --prompt` | the prompt, the folder and branch; the AI agent (Claude Code by default, `TAKSHA_AGENT` to change) may only edit files there |
 | repo | `tak new --github` | owner/name, visibility, feature branch, PR into main |
 | pr | `tak change pr`, `tak new --github` | branch into base, test result and coverage; after approval Taksha opens the PR and posts its review comment |
 | merge | `tak change merge` | PR link, diff summary, test and check results |
@@ -44,3 +45,5 @@ After the pr gate, Taksha posts a review comment on the PR: tests and coverage, 
 - Put secrets in code, Terraform variables files, commit messages or chat.
 
 Every change reaches main through a PR, new services included: `tak new` commits the code on `feature/scaffold-<name>` and leaves main with only an empty first commit as the PR base.
+
+Inside Claude Code you are the coding agent: write the code yourself on the feature branch and do not pass `--prompt` (it would start a second agent). `--prompt` is for people running `tak` in their own terminal.

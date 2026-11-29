@@ -50,6 +50,14 @@ func (f *Flow) Start(repo, base, branch, dir string) error {
 	if err := ValidBranch(branch); err != nil {
 		return err
 	}
+	// Already done (a later gate in the same command was approved): reuse it.
+	if !f.R.DryRun {
+		probe := &run.Runner{Dir: dir, Out: f.R.Out}
+		if cur, err := probe.Output("git", "rev-parse", "--abbrev-ref", "HEAD"); err == nil && cur == branch {
+			fmt.Fprintf(f.R.Out, "Using %s, already on %s.\n", dir, branch)
+			return nil
+		}
+	}
 	if err := f.G.Ask(gate.Request{
 		Step:  "branch",
 		Title: fmt.Sprintf("Clone %s at %s and create branch %s", repo, base, branch),
