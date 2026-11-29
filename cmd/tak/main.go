@@ -49,7 +49,8 @@ Usage:
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"] [--agent <name>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
-  tak pipeline        (phase 2)
+  tak pipeline [--base main] [--only ci,security,release] [--force]   add CI, security scan and image release workflows
+  tak pipeline status [--branch <name>]   latest workflow runs, with the log of any failure
   tak deploy          (phase 3)
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
@@ -96,8 +97,7 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 	case "change":
 		return cmdChange(args[1:], shared, out)
 	case "pipeline":
-		fmt.Fprintln(out, "tak pipeline arrives in phase 2: generate GitHub Actions for new services, run and report for existing ones.")
-		return nil
+		return cmdPipeline(args[1:], out)
 	case "deploy":
 		fmt.Fprintln(out, "tak deploy arrives in phase 3: AWS ECS Fargate, Azure Container Apps or GCP Cloud Run via Terraform.")
 		return nil

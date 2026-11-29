@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+Phase 2 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Multi-cloud deploy arrives in phase 3. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -85,7 +85,22 @@ tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Ma
 tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate
 tak approve                 # you approve, Taksha merges
+
+# 4. Add a CI/CD pipeline to any repo (Java, Go, Node, Python, Rust or Make)
+cd orders-api
+tak pipeline                # plans taksha-ci, taksha-security and taksha-release; stops at the pipeline gate
+tak approve                 # commits them on feature/taksha-pipeline (never on main), nothing pushed
+tak change pr --base main --title "Add CI/CD pipeline"
+tak pipeline status         # latest runs; for a failure, the end of its log and a hint
 ```
+
+| Workflow | What it does |
+| --- | --- |
+| `taksha-ci.yml` | build and test on every PR and push to main |
+| `taksha-security.yml` | dependency review on PRs and CodeQL code scanning (public repos; private ones need GitHub Advanced Security) |
+| `taksha-release.yml` | build the Docker image and push it to `ghcr.io/<owner>/<repo>` on main and `v*` tags |
+
+Workflows the repo already has are respected: if `ci.yml` already runs the tests, Taksha skips its own CI (`--force` adds it anyway, `--only ci,release` picks parts).
 
 Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 

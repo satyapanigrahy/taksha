@@ -1,11 +1,16 @@
 ---
-description: Generate a CI/CD pipeline for a new service, or run and report on an existing one (phase 2)
+description: Add a CI/CD pipeline (GitHub Actions) to the current repo, or report on its runs
 ---
 
-Pipeline support arrives in phase 2 of the Taksha roadmap.
+Work in the root of the service's git repository.
 
-For now, tell the user:
-- New services already include `.github/workflows/ci.yml` (build, test, Docker build).
-- Phase 2 adds generated `ci.yml`, `security.yml`, `release.yml` and `deploy.yml` from reusable workflows, plus `tak pipeline run` to trigger and explain failures.
+1. Run `tak pipeline` (add `--base <branch>` if releases come from a branch other than main). It detects the build (Maven, Gradle, Go, npm/yarn/pnpm, Python, Rust or Make) and lists what it will add:
+   - `taksha-ci.yml`: build and test on PRs and pushes,
+   - `taksha-security.yml`: dependency review and CodeQL (public repos),
+   - `taksha-release.yml`: Docker image to ghcr.io (only if there is a Dockerfile).
+   Workflows that already do the same job are skipped. It stops at the **pipeline** gate.
+2. Show the user the list and ask them to approve by typing `! tak approve`. Never run `tak approve` yourself. Taksha then commits the files on a feature branch (`feature/taksha-pipeline` when they were on main). Nothing is pushed.
+3. Open the PR with `tak change pr --base main --title "Add CI/CD pipeline"` (pr gate).
+4. After the PR is open, run `tak pipeline status` and explain the result in plain words. For a failure, read the log lines and the hint it prints, fix the cause on the feature branch, and run `tak test` before pushing again.
 
-Offer to show the existing `ci.yml` or run `gh workflow run ci` on a feature branch if they want a run now (not gated, it changes nothing).
+`tak pipeline status` only reads; it needs no approval.
