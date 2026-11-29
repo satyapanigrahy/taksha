@@ -54,6 +54,7 @@ case "$1 $2" in
   "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
   "pr view")   exit 1 ;;
+  "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
 esac
 exit 0
 `
@@ -215,6 +216,12 @@ func TestNewScaffoldsACommittedService(t *testing.T) {
 	if log := e.git("orders-api", "log", "--oneline"); !strings.Contains(log, "Scaffold orders-api with Taksha") {
 		t.Fatalf("no scaffold commit: %s", log)
 	}
+	if b := e.git("orders-api", "rev-parse", "--abbrev-ref", "HEAD"); b != "feature/scaffold-orders-api" {
+		t.Fatalf("code must be on a feature branch, got %q", b)
+	}
+	if files := e.git("orders-api", "ls-tree", "-r", "--name-only", "main"); files != "" {
+		t.Fatalf("main must hold no code, only an empty first commit; has:\n%s", files)
+	}
 	if e.ghCalls() != "" {
 		t.Fatalf("plain tak new must not call gh: %s", e.ghCalls())
 	}
@@ -250,8 +257,21 @@ func TestNewGithubStopsAtRepoGateThenPublishes(t *testing.T) {
 	r = e.tak("", "approve")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Using the existing service")
-	if !strings.Contains(e.ghCalls(), "repo create acme/orders-api --private --source . --push") {
-		t.Fatalf("gh repo create not called as expected: %s", e.ghCalls())
+	calls := e.ghCalls()
+	if !strings.Contains(calls, "repo create acme/orders-api --private --source . --remote origin") {
+		t.Fatalf("gh repo create not called as expected: %s", calls)
+	}
+	if !strings.Contains(calls, "pr create --base main --head feature/scaffold-orders-api") {
+		t.Fatalf("the code must reach main through a PR: %s", calls)
+	}
+	remote := e.ghLog + ".remote.git"
+	out, err := exec.Command("git", "--git-dir", remote, "ls-tree", "-r", "--name-only", "main").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "" {
+		t.Fatalf("remote main must be empty before the PR merges: %v %s", err, out)
+	}
+	out, err = exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "feature/scaffold-orders-api").CombinedOutput()
+	if err != nil {
+		t.Fatalf("feature branch not pushed: %s", out)
 	}
 }
 
@@ -557,11 +577,11 @@ func (e *env) takIn(dir, input string, args ...string) result {
 
 func TestStartNewServiceAsksThenScaffolds(t *testing.T) {
 	e := newEnv(t)
-	// new, name, default group, port 9090, no GitHub owner, go ahead
-	r := e.takIn("", "1\nbilling-api\n\n9090\n\n\n", "start")
+	// new, name, default group, port 9090, default branch, no GitHub owner, go ahead
+	r := e.takIn("", "1\nbilling-api\n\n9090\n\n\n\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "what are we working on?", "Here is what tak will do:",
-		"Command: tak new billing-api --group com.example --port 9090", "Created billing-api")
+		"Command: tak new billing-api --group com.example --port 9090 --branch feature/scaffold-billing-api", "Created billing-api")
 	if !exists(e, "billing-api/pom.xml") {
 		t.Fatal("service was not scaffolded")
 	}
@@ -585,7 +605,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 
 func TestStartSayNoChangesNothing(t *testing.T) {
 	e := newEnv(t)
-	r := e.takIn("", "1\nbilling-api\n\n\n\nn\n", "start")
+	r := e.takIn("", "1\nbilling-api\n\n\n\n\nn\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Stopped. Nothing was changed.")
 	if exists(e, "billing-api") {
@@ -606,4 +626,14 @@ func TestPlainTakWithoutTerminalPrintsHelp(t *testing.T) {
 	r := e.takIn("", "")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Usage:")
+}
+
+func TestNewRefusesMainAsFeatureBranch(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new", "orders-api", "--branch", "main")
+	wantCode(t, r, 1)
+	wantOut(t, r, "protected branch")
+	if exists(e, "orders-api") {
+		t.Fatal("nothing may be created")
+	}
 }

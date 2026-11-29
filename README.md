@@ -62,7 +62,7 @@ tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs
 tak
 
 # 2. Scaffold a Spring Boot 3 / Java 21 service
-tak new orders-api --group com.example
+tak new orders-api --group com.example    # code goes on feature/scaffold-orders-api, never straight on main
 cd orders-api && mvn verify
 
 # 3. Change an existing service on a new branch

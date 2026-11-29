@@ -74,18 +74,27 @@ func askNew(a asker) ([]string, []string, error) {
 	if _, err := strconv.Atoi(port); err != nil {
 		return nil, nil, fmt.Errorf("port must be a number, not %q", port)
 	}
+	branch, err := a.ask("Feature branch for the first code", "feature/scaffold-"+name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := gitflow.ValidBranch(branch); err != nil {
+		return nil, nil, err
+	}
 	owner, err := a.ask("GitHub owner for a private repo (leave empty to skip)", "")
 	if err != nil {
 		return nil, nil, err
 	}
-	args := []string{"new", name, "--group", group, "--port", port}
+	args := []string{"new", name, "--group", group, "--port", port, "--branch", branch}
 	plan := []string{
 		fmt.Sprintf("Create %s with a Spring Boot 3 / Java 21 service (package %s, port %s)", filepath.Join(".", name), group, port),
-		"Make the first git commit on main",
+		"Give main only an empty first commit, and commit the code on " + branch,
 	}
 	if owner != "" {
 		args = append(args, "--github", owner)
-		plan = append(plan, fmt.Sprintf("Stop at the repo gate, then create github.com/%s/%s (private) and push, after you run `tak approve`", owner, name))
+		plan = append(plan, fmt.Sprintf("Stop at the repo gate; after `tak approve`, create github.com/%s/%s (private) and open a PR from %s into main", owner, name, branch))
+	} else {
+		plan = append(plan, "Nothing is pushed; run it again with a GitHub owner when you want the repo and the PR")
 	}
 	return args, plan, nil
 }

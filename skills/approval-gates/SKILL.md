@@ -12,7 +12,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | Gate | Command | What the human must see first |
 | --- | --- | --- |
 | branch | `tak change start` | repo, base branch, new branch name |
-| repo | `tak new --github` | owner/name, visibility |
+| repo | `tak new --github` | owner/name, visibility, feature branch, PR into main |
 | merge | `tak change merge` | PR link, diff summary, test and check results |
 | pipeline | `tak pipeline` (phase 2) | the generated YAML |
 | apply | `tak deploy` (phase 3) | plan summary: adds, changes, destroys, monthly cost |
@@ -33,3 +33,5 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 - Run `gh pr merge`, `terraform apply` or `terraform destroy` directly. The hook blocks them; use `tak`.
 - Edit `.taksha/pending.json` or `.taksha/log.jsonl` by hand.
 - Put secrets in code, Terraform variables files, commit messages or chat.
+
+Every change reaches main through a PR, new services included: `tak new` commits the code on `feature/scaffold-<name>` and leaves main with only an empty first commit as the PR base.
