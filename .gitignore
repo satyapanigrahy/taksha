@@ -1,0 +1,7 @@
+/tak
+/dist/
+.taksha/
+*.test
+.DS_Store
+.idea/
+.vscode/
