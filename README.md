@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak test`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -48,6 +48,7 @@ Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or 
 ```bash
 # 1. Install the CLI (macOS or Linux)
 curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
+tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 
 # 2. Scaffold a Spring Boot 3 / Java 21 service
 tak new orders-api --group com.example
