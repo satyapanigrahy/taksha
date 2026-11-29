@@ -62,6 +62,9 @@ tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs
 # Describe it in plain English. An AI coding agent (Claude Code by default,
 # or set TAKSHA_AGENT) writes the code on a feature branch, after you approve.
 tak new orders-api --prompt "Orders API with create, list and get, validation and tests" --github you
+# Leave out the name and Taksha picks one from the prompt (here: employee-service).
+# For existing repos the branch name comes from the prompt the same way.
+tak new --prompt "Build an employee service that stores leave requests"
 
 # Not sure which command? Just run tak. It asks "new or existing service?",
 # asks a few questions, shows the plan, and stops at the gate as usual.

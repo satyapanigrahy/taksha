@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/satyapanigrahy/taksha/internal/gate"
+	"github.com/satyapanigrahy/taksha/internal/naming"
 	"github.com/satyapanigrahy/taksha/internal/run"
 )
 
@@ -27,17 +28,8 @@ func ValidBranch(name string) error {
 	return nil
 }
 
-// SuggestBranch builds feature/<ticket>-<desc> from free text.
-func SuggestBranch(ticket, desc string) string {
-	slug := strings.Trim(regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(strings.ToLower(desc), "-"), "-")
-	if len(slug) > 40 {
-		slug = strings.Trim(slug[:40], "-")
-	}
-	if ticket != "" {
-		return "feature/" + strings.ToLower(ticket) + "-" + slug
-	}
-	return "feature/" + slug
-}
+// SuggestBranch builds feature/<ticket>-<key words> from free text.
+func SuggestBranch(ticket, desc string) string { return naming.Branch(ticket, desc) }
 
 // Flow drives one repository.
 type Flow struct {
