@@ -51,6 +51,9 @@ Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or 
 curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
 # Windows (PowerShell):
 irm https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.ps1 | iex
+# or, once the winget listing is approved:  winget install taksha
+# Go developers, any OS:
+go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 

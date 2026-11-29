@@ -22,3 +22,36 @@ checksum:
   name_template: checksums.txt
 changelog:
   sort: asc
+
+# Windows: `winget install taksha`. On each release GoReleaser writes the
+# manifest to the satyapanigrahy/winget-pkgs fork and opens a PR to
+# microsoft/winget-pkgs. Skipped when WINGET_GITHUB_TOKEN is not set.
+winget:
+  - name: Taksha
+    package_identifier: SatyaPanigrahy.Taksha
+    publisher: Satya Panigrahy
+    publisher_url: https://github.com/satyapanigrahy
+    author: Satya Panigrahy
+    homepage: https://github.com/satyapanigrahy/taksha
+    short_description: Take a service from code to cloud, with your approval at every gate.
+    description: |
+      tak creates or changes a service on a feature branch, runs its tests,
+      opens a PR, builds a pipeline and deploys to AWS, Azure or GCP. Every
+      step that changes a repo or the cloud stops until a human runs `tak approve`.
+    license: Apache-2.0
+    license_url: https://github.com/satyapanigrahy/taksha/blob/main/LICENSE
+    release_notes_url: "https://github.com/satyapanigrahy/taksha/releases/tag/{{ .Tag }}"
+    tags: [cli, devops, deployment, gitops, approval, ai-agent]
+    ids: [tak]
+    skip_upload: '{{ if envOrDefault "WINGET_GITHUB_TOKEN" "" }}false{{ else }}true{{ end }}'
+    repository:
+      owner: satyapanigrahy
+      name: winget-pkgs
+      branch: "taksha-{{ .Version }}"
+      token: '{{ envOrDefault "WINGET_GITHUB_TOKEN" "" }}'
+      pull_request:
+        enabled: true
+        base:
+          owner: microsoft
+          name: winget-pkgs
+          branch: master
