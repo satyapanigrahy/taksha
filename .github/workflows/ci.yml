@@ -47,10 +47,7 @@ jobs:
           cache: maven
           cache-dependency-path: templates/spring-boot/pom.xml.tmpl
       - name: Scaffold and build a sample service
-        run: |
-          git config --global user.name ci && git config --global user.email ci@example.com
-          go run ./cmd/tak new sample-api --dir "$RUNNER_TEMP" --group io.taksha
-          cd "$RUNNER_TEMP/sample-api" && mvn -B verify
+        run: bash test/template/build_test.sh
   release-config:
     runs-on: ubuntu-latest
     steps:
@@ -59,5 +56,13 @@ jobs:
         with:
           version: "~> v2"
           args: check
-      - name: Shellcheck install script
-        run: shellcheck install.sh
+  install-script:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+          cache: false
+      - run: shellcheck install.sh test/*.sh test/*/*.sh
+      - run: bash test/install/install_test.sh
