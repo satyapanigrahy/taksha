@@ -106,3 +106,21 @@ func TestNoGitSkipsDependentChecks(t *testing.T) {
 		t.Fatal("git should fail")
 	}
 }
+
+func TestAgentCheckListsInstalledAgentsOrHowToInstall(t *testing.T) {
+	t.Setenv("TAKSHA_AGENT", "")
+	dir := t.TempDir()
+	c := find(Run(fake(dir, map[string]bool{"gemini": true, "codex": true}, nil)), "AI coding agent (for --prompt)")
+	if c == nil || !c.OK || c.Info != "gemini, codex; pick one with --agent" {
+		t.Fatalf("installed agents: %+v", c)
+	}
+	c = find(Run(fake(dir, nil, nil)), "AI coding agent (for --prompt)")
+	if c == nil || c.OK || c.Level != Optional || !strings.Contains(c.Fix, "@anthropic-ai/claude-code") || !strings.Contains(c.Fix, "@google/gemini-cli") {
+		t.Fatalf("missing agents: %+v", c)
+	}
+	var out bytes.Buffer
+	Report(&out, []Check{*c})
+	if !strings.Contains(out.String(), "GitHub Copilot CLI") {
+		t.Fatalf("report: %s", out.String())
+	}
+}

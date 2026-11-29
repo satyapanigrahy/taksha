@@ -649,7 +649,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	e := newEnv(t)
 	repo := e.remote("orders")
 	// existing, repo, default base, description, ticket, accept suggested branch, go ahead
-	r := e.takIn("", "2\n"+repo+"\n\nAdd retry\nPAY-42\n\ny\n", "start")
+	r := e.takIn("", "2\n"+repo+"\n\nAdd retry\n\nPAY-42\n\ny\n", "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "New branch name (suggested, Enter to accept) [feature/pay-42-add-retry]", "== Gate: branch ==")
 	if exists(e, "orders") {
@@ -714,7 +714,7 @@ func TestStartInTerminalAsksAtEachGate(t *testing.T) {
 	}
 	repo := e.remote("orders")
 	// existing, repo, base, prompt, ticket, branch, go ahead, then y at the branch, code and pr gates
-	input := "2\n" + repo + "\n\nAdd retry\n\n\ny\ny\ny\ny\n"
+	input := "2\n" + repo + "\n\nAdd retry\n\n\n\ny\ny\ny\ny\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
 	wantOut(t, r, "== Gate: branch ==", "== Gate: code ==", "Committed the agent's work", "== Gate: pr ==", "Posted Taksha's review")
 	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/add-retry --title Add retry") {
@@ -838,7 +838,7 @@ func TestNewWithoutNameOrPromptIsRefused(t *testing.T) {
 func TestStartNewSuggestsNameFromPrompt(t *testing.T) {
 	e := newEnv(t)
 	// new, prompt, accept suggested name, group, port, branch, no owner, go ahead
-	r := e.takIn("", "1\nCreate a REST API for customer orders\n\n\n\n\n\n\n", "start")
+	r := e.takIn("", "1\nCreate a REST API for customer orders\n\n\n\n\n\n\n\n", "start")
 	wantCode(t, r, 3) // stops at the code gate
 	wantOut(t, r, "Service name (suggested from your prompt, Enter to accept) [customer-orders-api]",
 		"Feature branch for the first code [feature/scaffold-customer-orders-api]",
@@ -848,7 +848,7 @@ func TestStartNewSuggestsNameFromPrompt(t *testing.T) {
 func TestStartExistingSuggestsShortBranchFromLongPrompt(t *testing.T) {
 	e := newEnv(t)
 	repo := e.remote("orders")
-	r := e.takIn("", "2\n"+repo+"\n\nAdd an endpoint that returns the list of employees in a department with paging\n\n\ny\n", "start")
+	r := e.takIn("", "2\n"+repo+"\n\nAdd an endpoint that returns the list of employees in a department with paging\n\n\n\ny\n", "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "[feature/add-endpoint-returns-list-employees]", "== Gate: branch ==")
 }
@@ -859,4 +859,43 @@ func TestChangeStartBranchFromTicketAlone(t *testing.T) {
 	r := e.tak("", "change", "start", "--repo", repo, "--base", "main", "--ticket", "EMP-7")
 	wantCode(t, r, 3)
 	wantOut(t, r, "Suggested branch: feature/emp-7", "== Gate: branch ==")
+}
+
+// ---------- choosing the AI agent ----------
+
+func TestAgentFlagRunsPresetAgent(t *testing.T) {
+	e := newEnv(t)
+	// A fake GitHub Copilot CLI on PATH, recording how it is called.
+	must(t, os.WriteFile(filepath.Join(e.root, "bin", "copilot"), []byte(fakeAgent), 0o755))
+	r := e.tak("", "new", "orders-api", "--prompt", "Orders API", "--agent", "copilot", "--skip-tests")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Let copilot write code")
+	wantCode(t, e.tak("", "approve"), 0)
+	b, _ := os.ReadFile(filepath.Join(e.root, "agent.log"))
+	if !strings.HasPrefix(string(b), "--allow-all-tools --deny-tool shell(git) --deny-tool shell(gh) -p ") || !strings.Contains(string(b), "Orders API") {
+		t.Fatalf("copilot was not called with its preset flags: %s", b)
+	}
+}
+
+func TestAgentFlagMissingAgentExplainsInstall(t *testing.T) {
+	e := newEnv(t)
+	if _, err := exec.LookPath("codex"); err == nil {
+		t.Skip("codex is installed on this machine")
+	}
+	r := e.tak("", "new", "orders-api", "--prompt", "Orders API", "--agent", "codex")
+	wantCode(t, r, 1)
+	wantOut(t, r, "Codex CLI (OpenAI, ChatGPT) is not installed", "npm install -g @openai/codex", "gemini", "copilot")
+	if exists(e, "orders-api") {
+		t.Fatal("nothing may be created when the agent is missing")
+	}
+}
+
+func TestStartLetsYouPickTheAgent(t *testing.T) {
+	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.root, "bin", "copilot"), []byte(fakeAgent), 0o755))
+	// new, prompt, agent 4 (copilot), name, group, port, branch, owner, go ahead
+	r := e.takIn("", "1\nOrders API\n4\norders-api\n\n\n\n\n\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Which AI coding agent should write the code?", "4) copilot  GitHub Copilot CLI (installed)",
+		"5) fake-agent (from TAKSHA_AGENT)", "--agent copilot", "Let copilot write code")
 }

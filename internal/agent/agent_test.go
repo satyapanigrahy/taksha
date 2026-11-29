@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -42,5 +43,46 @@ func TestInstructionsAndHelpers(t *testing.T) {
 	}
 	if s := Subject(strings.Repeat("word ", 30)); len(s) > 60 || !strings.HasSuffix(s, "...") {
 		t.Fatalf("subject %q", s)
+	}
+}
+
+func TestPresetsAndSelect(t *testing.T) {
+	t.Setenv(Env, "gemini")
+	defer Select("")
+	bin, args := Command("add retry")
+	if bin != "gemini" || strings.Join(args, "|") != "--approval-mode|auto_edit|-p|add retry" {
+		t.Fatalf("env preset: %s %v", bin, args)
+	}
+	Select("codex") // --agent wins over the environment
+	bin, args = Command("add retry")
+	if bin != "codex" || strings.Join(args, "|") != "exec|--full-auto|add retry" || Current() != "codex" {
+		t.Fatalf("selected preset: %s %v", bin, args)
+	}
+	Select("copilot")
+	if bin, args = Command("x"); bin != "copilot" || args[len(args)-1] != "x" {
+		t.Fatalf("copilot: %s %v", bin, args)
+	}
+	Select("claude")
+	if bin, _ = Command("x"); bin != "claude" {
+		t.Fatalf("claude: %s", bin)
+	}
+}
+
+func TestInstalledAndCheckMessage(t *testing.T) {
+	look := func(b string) (string, error) {
+		if b == "gemini" || b == "copilot" {
+			return "/bin/" + b, nil
+		}
+		return "", errors.New("no")
+	}
+	if got := strings.Join(Installed(look), ","); got != "gemini,copilot" {
+		t.Fatalf("installed = %q", got)
+	}
+	t.Setenv("PATH", t.TempDir())
+	Select("codex")
+	defer Select("")
+	err := Check()
+	if err == nil || !strings.Contains(err.Error(), "npm install -g @openai/codex") || !strings.Contains(err.Error(), "--agent <name>") {
+		t.Fatalf("check: %v", err)
 	}
 }

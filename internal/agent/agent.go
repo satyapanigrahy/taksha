@@ -16,9 +16,10 @@ import (
 	"strings"
 )
 
-// Env selects the agent. Empty means Claude Code. Otherwise it is a command
-// line; "{prompt}" is replaced by the prompt, or the prompt is appended as the
-// last argument. Example: TAKSHA_AGENT="aider --yes --message".
+// Env selects the agent when --agent is not given. It is a preset name
+// (claude, gemini, codex, copilot) or a command line: "{prompt}" is replaced
+// by the prompt, or the prompt is appended as the last argument.
+// Example: TAKSHA_AGENT="aider --yes --message".
 const Env = "TAKSHA_AGENT"
 
 // Trailer marks the commit that holds an agent's work for a prompt, so a
@@ -35,14 +36,84 @@ var claudeTools = []string{
 	"Bash(ls:*)", "Bash(cat:*)",
 }
 
+// Preset is a coding agent Taksha knows how to run.
+type Preset struct {
+	Name    string // what the user picks: claude, gemini, codex, copilot
+	Label   string // shown in menus
+	Bin     string // program on PATH
+	Spec    string // command line; empty for claude, which has its own arguments
+	Install string // how to install it
+}
+
+// Presets lists the built-in agents, the default first. Each is limited so it
+// cannot push or open PRs itself: Claude Code by its tool allow-list, Gemini
+// to auto-approving file edits only, Codex by its workspace sandbox (no
+// network), Copilot by denying git and gh.
+var Presets = []Preset{
+	{"claude", "Claude Code (Anthropic)", "claude", "",
+		"npm install -g @anthropic-ai/claude-code (or on Windows: irm https://claude.ai/install.ps1 | iex), then run `claude` once to sign in"},
+	{"gemini", "Gemini CLI (Google)", "gemini", "gemini --approval-mode auto_edit -p {prompt}",
+		"npm install -g @google/gemini-cli, then run `gemini` once to sign in"},
+	{"codex", "Codex CLI (OpenAI, ChatGPT)", "codex", "codex exec --full-auto {prompt}",
+		"npm install -g @openai/codex, then run `codex` once to sign in"},
+	{"copilot", "GitHub Copilot CLI", "copilot", "copilot --allow-all-tools --deny-tool shell(git) --deny-tool shell(gh) -p {prompt}",
+		"npm install -g @github/copilot, then run `copilot` once to sign in"},
+}
+
+// selected is set by --agent and wins over TAKSHA_AGENT.
+var selected string
+
+// Select chooses the agent for this run: a preset name or a command line.
+func Select(s string) { selected = strings.TrimSpace(s) }
+
+func spec() string {
+	if selected != "" {
+		return selected
+	}
+	return strings.TrimSpace(os.Getenv(Env))
+}
+
+func preset(name string) (Preset, bool) {
+	for _, p := range Presets {
+		if p.Name == name {
+			return p, true
+		}
+	}
+	return Preset{}, false
+}
+
+// Current is the name of the agent that will run: a preset name, or the
+// program of a custom command line.
+func Current() string {
+	s := spec()
+	if s == "" {
+		return "claude"
+	}
+	return strings.Fields(s)[0]
+}
+
+// Installed lists the preset agents found on PATH, in menu order.
+func Installed(lookPath func(string) (string, error)) []string {
+	var names []string
+	for _, p := range Presets {
+		if _, err := lookPath(p.Bin); err == nil {
+			names = append(names, p.Name)
+		}
+	}
+	return names
+}
+
 // Command returns the program and arguments that run the agent on prompt.
 func Command(prompt string) (string, []string) {
-	spec := strings.TrimSpace(os.Getenv(Env))
-	if spec == "" || spec == "claude" {
+	s := spec()
+	if s == "" || s == "claude" {
 		args := []string{"-p", prompt, "--permission-mode", "acceptEdits", "--allowedTools", strings.Join(claudeTools, ",")}
 		return "claude", args
 	}
-	f := strings.Fields(spec)
+	if p, ok := preset(s); ok {
+		s = p.Spec
+	}
+	f := strings.Fields(s)
 	args := f[1:]
 	replaced := false
 	for i, a := range args {
@@ -66,13 +137,21 @@ func Name() string {
 // Check reports whether the agent is installed, with a fix if it is not.
 func Check() error {
 	bin := Name()
-	if _, err := exec.LookPath(bin); err != nil {
-		if bin == "claude" {
-			return errors.New("Claude Code is not installed: npm install -g @anthropic-ai/claude-code, then run `claude` once to sign in. Or set TAKSHA_AGENT to another coding agent")
-		}
-		return fmt.Errorf("%s (from %s) is not installed or not on PATH", bin, Env)
+	if _, err := exec.LookPath(bin); err == nil {
+		return nil
 	}
-	return nil
+	var b strings.Builder
+	if p, ok := preset(Current()); ok {
+		fmt.Fprintf(&b, "%s is not installed. To install it: %s.", p.Label, p.Install)
+	} else {
+		fmt.Fprintf(&b, "%s (your custom agent) is not installed or not on PATH.", bin)
+	}
+	b.WriteString("\nOr pick another AI coding agent with --agent <name> (or set " + Env + "):")
+	for _, p := range Presets {
+		fmt.Fprintf(&b, "\n  %-8s %s", p.Name, p.Label)
+	}
+	b.WriteString("\nOr leave out --prompt to use the starter template without AI.")
+	return errors.New(b.String())
 }
 
 // Instructions wraps the person's prompt with the rules the agent must follow.

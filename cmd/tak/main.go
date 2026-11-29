@@ -45,8 +45,8 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 
 Usage:
   tak                 (or tak start) asks: new or existing service? Then shows the plan
-  tak new [name] [--prompt "what to build"] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
-  tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"]
+  tak new [name] [--prompt "what to build"] [--agent claude|gemini|codex|copilot] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
+  tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"] [--agent <name>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
   tak pipeline        (phase 2)
@@ -185,6 +185,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	featBranch := fs.String("branch", "", "feature branch for the first code (default feature/scaffold-<name>)")
 	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
 	prompt := fs.String("prompt", "", "describe the service; an AI coding agent builds it on the feature branch")
+	agentName := fs.String("agent", "", "AI coding agent for --prompt: claude (default), gemini, codex, copilot, or a command line")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -202,6 +203,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "Service name from your prompt:", name)
 	}
 	dest := filepath.Join(*dir, name)
+	agent.Select(*agentName)
 	if *prompt != "" {
 		if err := agent.Check(); err != nil {
 			return err
@@ -435,6 +437,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	body := fs.String("body", "Opened by Taksha. Review, comment, and approve when ready.", "pull request body")
 	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
 	prompt := fs.String("prompt", "", "describe the change; an AI coding agent makes it on the new branch")
+	agentName := fs.String("agent", "", "AI coding agent for --prompt: claude (default), gemini, codex, copilot, or a command line")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -450,6 +453,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if *repo == "" || *base == "" {
 			return errors.New("--repo and --base are required")
 		}
+		agent.Select(*agentName)
 		if *prompt != "" {
 			if err := agent.Check(); err != nil {
 				return err

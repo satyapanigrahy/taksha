@@ -59,9 +59,13 @@ go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 
-# Describe it in plain English. An AI coding agent (Claude Code by default,
-# or set TAKSHA_AGENT) writes the code on a feature branch, after you approve.
+# Describe it in plain English. An AI coding agent writes the code on a
+# feature branch, after you approve. Pick the agent with --agent:
+#   claude (Claude Code, default) | gemini (Gemini CLI) | codex (OpenAI Codex CLI) | copilot (GitHub Copilot CLI)
+# or any other CLI agent as a command line, e.g. --agent "aider --yes --message {prompt}".
+# TAKSHA_AGENT sets your default. `tak doctor` shows which agents you have.
 tak new orders-api --prompt "Orders API with create, list and get, validation and tests" --github you
+tak new orders-api --prompt "Orders API with create and list" --agent gemini
 # Leave out the name and Taksha picks one from the prompt (here: employee-service).
 # For existing repos the branch name comes from the prompt the same way.
 tak new --prompt "Build an employee service that stores leave requests"

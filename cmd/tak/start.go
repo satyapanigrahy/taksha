@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -84,6 +85,12 @@ func askNew(a asker) ([]string, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	agentChoice := ""
+	if prompt != "" {
+		if agentChoice, err = askAgent(a); err != nil {
+			return nil, nil, err
+		}
+	}
 	nameQ, suggested := "Service name (e.g. orders-api)", naming.Service(prompt)
 	if suggested != "" {
 		nameQ = "Service name (suggested from your prompt, Enter to accept)"
@@ -123,7 +130,7 @@ func askNew(a asker) ([]string, []string, error) {
 		"Give main only an empty first commit, and commit the code on " + branch,
 	}
 	if prompt != "" {
-		args = append(args, "--prompt", prompt)
+		args = append(args, "--prompt", prompt, "--agent", agentChoice)
 		plan = append(plan, fmt.Sprintf("Ask you, then let %s build your prompt on %s and commit it", agent.Name(), branch))
 	}
 	if owner != "" {
@@ -157,6 +164,12 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	agentChoice := ""
+	if desc != "" {
+		if agentChoice, err = askAgent(a); err != nil {
+			return nil, nil, nil, err
+		}
+	}
 	ticket, err := a.ask("Ticket id (optional)", "")
 	if err != nil {
 		return nil, nil, nil, err
@@ -185,7 +198,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 		plan = append(plan, "Then you make the change, run `tak test` and `tak change pr`")
 		return args, plan, nil, nil
 	}
-	args = append(args, "--prompt", desc)
+	args = append(args, "--prompt", desc, "--agent", agentChoice)
 	plan = append(plan,
 		fmt.Sprintf("Ask you, then let %s make your change and commit it on %s", agent.Name(), branch),
 		"Build and run the tests locally, with coverage",
@@ -193,6 +206,63 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 		"Merging stays with you: review the PR, then `tak change merge <number>`")
 	then := []string{dir, "change", "pr", "--base", base, "--title", agent.Subject(desc), "--body", "Opened by Taksha from this prompt:\n\n" + desc}
 	return args, plan, then, nil
+}
+
+// askAgent lets the person pick the AI coding agent, marking which ones are
+// installed. It refuses, before anything changes, if the pick is missing.
+func askAgent(a asker) (string, error) {
+	has := map[string]bool{}
+	for _, n := range agent.Installed(exec.LookPath) {
+		has[n] = true
+	}
+	choices := []string{}
+	fmt.Fprintln(a.out, "Which AI coding agent should write the code?")
+	for _, p := range agent.Presets {
+		mark := "not installed"
+		if has[p.Name] {
+			mark = "installed"
+		}
+		choices = append(choices, p.Name)
+		fmt.Fprintf(a.out, "  %d) %-8s %s (%s)\n", len(choices), p.Name, p.Label, mark)
+	}
+	def := agent.Current()
+	if custom := strings.TrimSpace(os.Getenv(agent.Env)); custom != "" && !contains(choices, custom) {
+		choices = append(choices, custom)
+		fmt.Fprintf(a.out, "  %d) %s (from %s)\n", len(choices), def, agent.Env)
+		def = custom
+	} else if !has[def] {
+		for _, p := range agent.Presets {
+			if has[p.Name] {
+				def = p.Name
+				break
+			}
+		}
+	}
+	fmt.Fprintln(a.out, "  Or type another agent's command line; {prompt} is replaced by your prompt.")
+	pick, err := a.ask("Agent", def)
+	if err != nil {
+		return "", err
+	}
+	if n, err := strconv.Atoi(pick); err == nil {
+		if n < 1 || n > len(choices) {
+			return "", fmt.Errorf("pick a number from 1 to %d", len(choices))
+		}
+		pick = choices[n-1]
+	}
+	agent.Select(pick)
+	if err := agent.Check(); err != nil {
+		return "", err
+	}
+	return pick, nil
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
 
 type asker struct {
