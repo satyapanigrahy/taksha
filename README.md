@@ -106,10 +106,12 @@ docs/adr/         architecture decision records
 ## Development
 
 ```bash
-go test ./...            # unit tests
-bash hooks/guard_test.sh # guardrail hook tests
+bash test/run-all.sh           # every test suite, with a pass/fail summary
+bash test/run-all.sh --quick   # skip the slow Maven template build
 go build ./cmd/tak
 ```
+
+See [test/README.md](test/README.md) for what each suite covers.
 
 ## License
 

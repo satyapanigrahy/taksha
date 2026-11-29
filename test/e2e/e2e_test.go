@@ -1,0 +1,438 @@
+// Package e2e runs the real tak binary end to end: real git against local
+// repositories, and a fake `gh` that records what it was asked to do.
+// Nothing here touches the network or GitHub.
+package e2e
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+var takBin string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "tak-e2e-bin")
+	if err != nil {
+		panic(err)
+	}
+	takBin = filepath.Join(dir, "tak")
+	if runtime.GOOS == "windows" {
+		takBin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", takBin, "../../cmd/tak")
+	build.Stdout, build.Stderr = os.Stdout, os.Stderr
+	if err := build.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "building tak failed:", err)
+		os.Exit(1)
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
+// env is one isolated sandbox: a work dir, a fake gh on PATH, git identity.
+type env struct {
+	t     *testing.T
+	root  string
+	ghLog string
+	vars  []string
+}
+
+const fakeGH = `#!/bin/sh
+# Fake gh: records every call, succeeds unless told otherwise.
+echo "$*" >> "$FAKE_GH_LOG"
+case "$1 $2" in
+  "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
+  "pr create") echo "https://github.com/acme/orders/pull/1" ;;
+  "pr view")   exit 1 ;;
+esac
+exit 0
+`
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("e2e tests use a POSIX shell fake for gh")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	must(t, os.MkdirAll(bin, 0o755))
+	must(t, os.WriteFile(filepath.Join(bin, "gh"), []byte(fakeGH), 0o755))
+	e := &env{t: t, root: root, ghLog: filepath.Join(root, "gh.log")}
+	e.vars = append(os.Environ(),
+		"PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"FAKE_GH_LOG="+e.ghLog,
+		"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
+		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
+		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=",
+	)
+	return e
+}
+
+type result struct {
+	out  string
+	code int
+}
+
+// tak runs the binary in dir (relative to the sandbox root).
+func (e *env) tak(dir string, args ...string) result {
+	return e.run(dir, nil, takBin, args...)
+}
+
+func (e *env) takWith(dir string, extra []string, args ...string) result {
+	return e.run(dir, extra, takBin, args...)
+}
+
+func (e *env) run(dir string, extra []string, name string, args ...string) result {
+	e.t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Dir = filepath.Join(e.root, dir)
+	cmd.Env = append(append([]string{}, e.vars...), extra...)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	err := cmd.Run()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		e.t.Fatalf("running %s: %v", name, err)
+	}
+	return result{buf.String(), code}
+}
+
+func (e *env) git(dir string, args ...string) string {
+	e.t.Helper()
+	r := e.run(dir, nil, "git", args...)
+	if r.code != 0 {
+		e.t.Fatalf("git %v failed: %s", args, r.out)
+	}
+	return strings.TrimSpace(r.out)
+}
+
+// remote creates a bare repo with one commit on main and returns its path.
+func (e *env) remote(name string) string {
+	e.t.Helper()
+	bare := filepath.Join(e.root, "remotes", name+".git")
+	must(e.t, os.MkdirAll(bare, 0o755))
+	e.git("remotes/"+name+".git", "init", "-q", "--bare", "-b", "main")
+	seed := "seed-" + name
+	must(e.t, os.MkdirAll(filepath.Join(e.root, seed), 0o755))
+	e.git(seed, "init", "-q", "-b", "main")
+	must(e.t, os.WriteFile(filepath.Join(e.root, seed, "README.md"), []byte("# "+name+"\n"), 0o644))
+	e.git(seed, "add", ".")
+	e.git(seed, "commit", "-q", "-m", "init")
+	e.git(seed, "push", "-q", bare, "main")
+	return bare
+}
+
+func (e *env) ghCalls() string {
+	b, _ := os.ReadFile(e.ghLog)
+	return string(b)
+}
+
+func (e *env) mkdir(dir string) {
+	must(e.t, os.MkdirAll(filepath.Join(e.root, dir), 0o755))
+}
+
+func must(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantCode(t *testing.T, r result, code int) {
+	t.Helper()
+	if r.code != code {
+		t.Fatalf("exit code %d, want %d\n%s", r.code, code, r.out)
+	}
+}
+
+func wantOut(t *testing.T, r result, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(r.out, p) {
+			t.Fatalf("output missing %q:\n%s", p, r.out)
+		}
+	}
+}
+
+func exists(e *env, p string) bool {
+	_, err := os.Stat(filepath.Join(e.root, p))
+	return err == nil
+}
+
+// ---------- basics ----------
+
+func TestHelpAndVersion(t *testing.T) {
+	e := newEnv(t)
+	wantOut(t, e.tak("", "--help"), "tak approve", "tak reject")
+	r := e.tak("", "version")
+	wantCode(t, r, 0)
+	wantOut(t, r, "tak ")
+	wantCode(t, e.tak("", "nope"), 1)
+}
+
+// ---------- tak new ----------
+
+func TestNewScaffoldsACommittedService(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new", "orders-api", "--group", "io.satya")
+	wantCode(t, r, 0)
+	for _, f := range []string{
+		"orders-api/pom.xml",
+		"orders-api/Dockerfile",
+		"orders-api/.github/workflows/ci.yml",
+		"orders-api/src/main/java/io/satya/ordersapi/OrdersApiApplication.java",
+		"orders-api/src/main/java/io/satya/ordersapi/HelloController.java",
+	} {
+		if !exists(e, f) {
+			t.Errorf("missing %s", f)
+		}
+	}
+	if log := e.git("orders-api", "log", "--oneline"); !strings.Contains(log, "Scaffold orders-api with Taksha") {
+		t.Fatalf("no scaffold commit: %s", log)
+	}
+	if e.ghCalls() != "" {
+		t.Fatalf("plain tak new must not call gh: %s", e.ghCalls())
+	}
+}
+
+func TestNewRejectsBadInput(t *testing.T) {
+	e := newEnv(t)
+	for _, args := range [][]string{
+		{"new", "Orders"},
+		{"new", "x"},
+		{"new", "bad_name"},
+		{"new", "ok-name", "--group", "Not.Valid"},
+		{"new"},
+	} {
+		if r := e.tak("", args...); r.code == 0 {
+			t.Errorf("tak %v should fail:\n%s", args, r.out)
+		}
+	}
+	wantCode(t, e.tak("", "new", "orders-api"), 0)
+	r := e.tak("", "new", "orders-api")
+	wantCode(t, r, 1)
+	wantOut(t, r, "already exists")
+}
+
+func TestNewGithubStopsAtRepoGateThenPublishes(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new", "orders-api", "--github", "acme")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: repo ==", "acme/orders-api", "tak approve")
+	if strings.Contains(e.ghCalls(), "repo create") {
+		t.Fatal("repo must not be created before approval")
+	}
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Using the existing service")
+	if !strings.Contains(e.ghCalls(), "repo create acme/orders-api --private --source . --push") {
+		t.Fatalf("gh repo create not called as expected: %s", e.ghCalls())
+	}
+}
+
+func TestNewGithubAfterPlainNew(t *testing.T) {
+	e := newEnv(t)
+	wantCode(t, e.tak("", "new", "orders-api"), 0)
+	wantCode(t, e.tak("", "new", "orders-api", "--github", "acme"), 3)
+	wantCode(t, e.tak("", "approve"), 0)
+	if !strings.Contains(e.ghCalls(), "repo create acme/orders-api") {
+		t.Fatalf("publishing an existing service should work: %s", e.ghCalls())
+	}
+}
+
+// ---------- branch gate ----------
+
+func TestChangeStartGateApproveClonesAndBranches(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	r := e.tak("", "change", "start", "--repo", repo, "--base", "main", "--ticket", "PAY-42", "--desc", "Add retry")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Suggested branch: feature/pay-42-add-retry", "== Gate: branch ==")
+	if exists(e, "orders") {
+		t.Fatal("nothing may be cloned before approval")
+	}
+	wantOut(t, e.tak("", "status"), "Waiting for approval: branch")
+
+	wantCode(t, e.tak("", "approve"), 0)
+	if got := e.git("orders", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/pay-42-add-retry" {
+		t.Fatalf("branch = %q", got)
+	}
+}
+
+func TestRejectCancelsAndNothingHappens(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	wantCode(t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/x"), 3)
+	r := e.tak("", "reject")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Nothing was changed")
+	if exists(e, "orders") {
+		t.Fatal("reject must not clone")
+	}
+	wantCode(t, e.tak("", "approve"), 1)
+}
+
+func TestApprovalIsOneShot(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	wantCode(t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/x"), 3)
+	wantCode(t, e.tak("", "approve"), 0)
+	r := e.tak("", "approve")
+	wantCode(t, r, 1)
+	wantOut(t, r, "nothing is waiting for approval")
+}
+
+func TestExpiredApprovalIsRefused(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	wantCode(t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/x"), 3)
+	p := filepath.Join(e.root, ".taksha", "pending.json")
+	b, err := os.ReadFile(p)
+	must(t, err)
+	var pending map[string]any
+	must(t, json.Unmarshal(b, &pending))
+	pending["created"] = time.Now().Add(-time.Hour).UTC().Format(time.RFC3339)
+	b, _ = json.Marshal(pending)
+	must(t, os.WriteFile(p, b, 0o600))
+	r := e.tak("", "approve")
+	wantCode(t, r, 1)
+	wantOut(t, r, "expired")
+	if exists(e, "orders") {
+		t.Fatal("an expired approval must not clone")
+	}
+}
+
+func TestProtectedBranchesRefused(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	for _, b := range []string{"main", "master", "develop", "-x", "a..b"} {
+		r := e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", b)
+		if r.code == 0 || r.code == 3 {
+			t.Errorf("branch %q should be refused before any gate:\n%s", b, r.out)
+		}
+	}
+}
+
+// ---------- --yes ----------
+
+func TestYesNeedsDevEnv(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	r := e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/x", "--yes")
+	wantCode(t, r, 1)
+	wantOut(t, r, "TAKSHA_ENV=dev")
+
+	r = e.takWith("", []string{"TAKSHA_ENV=dev"}, "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/x", "--yes")
+	wantCode(t, r, 0)
+	wantOut(t, r, "auto-approved")
+	if !exists(e, "orders") {
+		t.Fatal("--yes in dev should clone")
+	}
+}
+
+// ---------- PR and merge gate ----------
+
+func TestOpenPRPushesFeatureBranch(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	wantCode(t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/greeting"), 3)
+	wantCode(t, e.tak("", "approve"), 0)
+	must(t, os.WriteFile(filepath.Join(e.root, "orders", "hello.txt"), []byte("hi\n"), 0o644))
+	e.git("orders", "add", ".")
+	e.git("orders", "commit", "-q", "-m", "greeting")
+
+	r := e.tak("orders", "change", "pr", "--base", "main", "--title", "Friendlier greeting")
+	wantCode(t, r, 0)
+	if !strings.Contains(e.git("remotes/orders.git", "branch"), "feature/greeting") {
+		t.Fatal("feature branch not pushed to the remote")
+	}
+	if !strings.Contains(e.ghCalls(), "pr create --base main --title Friendlier greeting") {
+		t.Fatalf("gh pr create not called: %s", e.ghCalls())
+	}
+}
+
+func TestOpenPRRefusedOnProtectedBranch(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	e.git("", "clone", "-q", repo, "orders")
+	r := e.tak("orders", "change", "pr", "--base", "main", "--title", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "protected branch")
+}
+
+func TestMergeGate(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	r := e.tak("svc", "change", "merge", "7")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: merge ==", "Squash-merge PR 7")
+	if strings.Contains(e.ghCalls(), "pr merge") {
+		t.Fatal("must not merge before approval")
+	}
+	wantCode(t, e.tak("svc", "approve"), 0)
+	if !strings.Contains(e.ghCalls(), "pr merge 7 --squash --delete-branch") {
+		t.Fatalf("merge not run after approval: %s", e.ghCalls())
+	}
+}
+
+func TestMergeRefusedWhenChecksFail(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	r := e.takWith("svc", []string{"FAKE_GH_CHECKS_EXIT=1"}, "change", "merge", "7")
+	wantCode(t, r, 1)
+	wantOut(t, r, "checks are not green")
+	if exists(e, "svc/.taksha/pending.json") {
+		t.Fatal("no gate should be opened when checks fail")
+	}
+}
+
+func TestApprovalCoversOnlyItsFolder(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("a")
+	e.mkdir("b")
+	wantCode(t, e.tak("a", "change", "merge", "7"), 3)
+	r := e.tak("b", "approve")
+	wantCode(t, r, 1)
+	wantOut(t, r, "nothing is waiting")
+}
+
+// ---------- audit log ----------
+
+func TestAuditLogRecordsEveryDecision(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	wantCode(t, e.tak("svc", "change", "merge", "7"), 3)
+	wantCode(t, e.tak("svc", "approve"), 0)
+	wantCode(t, e.tak("svc", "change", "merge", "8"), 3)
+	wantCode(t, e.tak("svc", "reject"), 0)
+
+	b, err := os.ReadFile(filepath.Join(e.root, "svc", ".taksha", "log.jsonl"))
+	must(t, err)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("want 2 decisions, got %d:\n%s", len(lines), b)
+	}
+	var first, second map[string]any
+	must(t, json.Unmarshal([]byte(lines[0]), &first))
+	must(t, json.Unmarshal([]byte(lines[1]), &second))
+	if first["ref"] != "7" || first["approved"] != true || second["ref"] != "8" || second["approved"] != false {
+		t.Fatalf("unexpected log:\n%s", b)
+	}
+	wantOut(t, e.tak("svc", "status"), "Last gate decisions")
+}

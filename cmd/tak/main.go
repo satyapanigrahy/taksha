@@ -154,8 +154,11 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	r := &run.Runner{Dir: dest, Out: out, DryRun: c.dryRun}
-	// On the approved re-run of `tak new --github`, the service already exists.
-	if _, statErr := os.Stat(dest); approval == nil || statErr != nil {
+	// With --github, an existing service folder (from an earlier `tak new`,
+	// or the approved re-run) is published as it is instead of re-scaffolded.
+	if _, err := os.Stat(filepath.Join(dest, ".git")); err == nil && *owner != "" {
+		fmt.Fprintf(out, "Using the existing service in %s.\n", dest)
+	} else {
 		files, err := scaffold.Render(taksha.Templates, "templates/"+*tmpl, dest, scaffold.Options{Name: name, Group: *group, Port: *port})
 		if err != nil {
 			return err
