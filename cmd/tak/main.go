@@ -39,7 +39,8 @@ func init() {
 const usage = `tak: take a service from code to cloud, with your approval at every gate.
 
 Usage:
-  tak new <name> [--group com.example] [--dir .] [--port 8080] [--github <owner>]
+  tak                 (or tak start) asks: new or existing service? Then shows the plan
+  tak new <name> [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>]
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
@@ -69,12 +70,17 @@ func main() {
 }
 
 func runCLI(args []string, in io.Reader, out io.Writer) error {
+	shared := bufio.NewReader(in)
+	if len(args) == 0 && in == os.Stdin && interactive() {
+		return cmdStart(shared, out)
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usage)
 		return nil
 	}
-	shared := bufio.NewReader(in)
 	switch args[0] {
+	case "start":
+		return cmdStart(shared, out)
 	case "new":
 		return cmdNew(args[1:], shared, out)
 	case "change":
@@ -161,6 +167,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	port := fs.Int("port", 8080, "HTTP port")
 	owner := fs.String("github", "", "GitHub owner to create the repository under (optional)")
 	tmpl := fs.String("template", "spring-boot", "service template")
+	featBranch := fs.String("branch", "", "feature branch for the first code (default feature/scaffold-<name>)")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -170,6 +177,12 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	}
 	name := pos[0]
 	dest := filepath.Join(*dir, name)
+	if *featBranch == "" {
+		*featBranch = "feature/scaffold-" + name
+	}
+	if err := gitflow.ValidBranch(*featBranch); err != nil {
+		return err
+	}
 	if err := run.Need("git"); err != nil {
 		return err
 	}
@@ -184,8 +197,12 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(out, "Created %s from the %s template (%d files).\n", dest, *tmpl, len(files))
+		// main only gets an empty root commit (a PR needs a base). The code
+		// itself goes on a feature branch and reaches main through a PR.
 		for _, step := range [][]string{
 			{"git", "init", "-b", "main"},
+			{"git", "commit", "--allow-empty", "-m", "Initial commit"},
+			{"git", "switch", "-c", *featBranch},
 			{"git", "add", "."},
 			{"git", "commit", "-m", "Scaffold " + name + " with Taksha"},
 		} {
@@ -195,26 +212,55 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 		}
 	}
 	if *owner == "" {
-		fmt.Fprintln(out, "Local repository ready. Re-run with --github <owner> to publish it, or push it yourself.")
+		fmt.Fprintf(out, "Local repository ready on branch %s (main has only an empty first commit).\n", *featBranch)
+		fmt.Fprintln(out, "Re-run with --github <owner> to publish it and open a PR into main.")
 		return nil
 	}
 	if err := run.Need("gh"); err != nil {
 		return err
+	}
+	branch := *featBranch
+	if !c.dryRun {
+		cur, err := r.Output("git", "rev-parse", "--abbrev-ref", "HEAD")
+		if err != nil {
+			return err
+		}
+		if err := gitflow.ValidBranch(cur); err != nil {
+			return fmt.Errorf("%s is on %q: %w. Move the code to a feature branch first (git switch -c feature/scaffold-%s)", dest, cur, err, name)
+		}
+		branch = cur
 	}
 	g, err := c.gate(out, full)
 	if err != nil {
 		return err
 	}
 	repo := *owner + "/" + name
+	title := "Scaffold " + name + " with Taksha"
 	if err := g.Ask(gate.Request{
-		Step:    "repo",
-		Title:   "Create private GitHub repository " + repo + " and push main",
-		Details: []string{"gh repo create " + repo + " --private --source . --push"},
-		Ref:     repo,
+		Step:  "repo",
+		Title: "Create private GitHub repository " + repo + " and open a PR from " + branch + " into main",
+		Details: []string{
+			"gh repo create " + repo + " --private --source . --remote origin",
+			"git push origin main   (only the empty first commit, as the PR base)",
+			"git push -u origin " + branch,
+			"gh pr create --base main --head " + branch,
+		},
+		Ref: repo,
 	}); err != nil {
 		return err
 	}
-	return r.Run("gh", "repo", "create", repo, "--private", "--source", ".", "--push")
+	for _, step := range [][]string{
+		{"gh", "repo", "create", repo, "--private", "--source", ".", "--remote", "origin"},
+		{"git", "push", "origin", "main"},
+		{"git", "push", "-u", "origin", branch},
+		{"gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", "First code for " + name + ", opened by Taksha. Review it, then merge with `tak change merge <number>`."},
+	} {
+		if err := r.Run(step[0], step[1:]...); err != nil {
+			return err
+		}
+	}
+	fmt.Fprintf(out, "Published %s. Review the PR, then run `tak change merge <number>` from %s.\n", repo, dest)
+	return nil
 }
 
 func cmdChange(args []string, in io.Reader, out io.Writer) error {
