@@ -534,3 +534,76 @@ func TestDoctorExplainsWhatIsMissing(t *testing.T) {
 		t.Fatalf("gh is on PATH (fake) and signed in:\n%s", r.out)
 	}
 }
+
+// takIn runs tak with the given text on stdin, as if a person typed it.
+func (e *env) takIn(dir, input string, args ...string) result {
+	e.t.Helper()
+	cmd := exec.Command(takBin, args...)
+	cmd.Dir = filepath.Join(e.root, dir)
+	cmd.Env = e.vars
+	cmd.Stdin = strings.NewReader(input)
+	var buf bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &buf, &buf
+	err := cmd.Run()
+	code := 0
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		code = ee.ExitCode()
+	} else if err != nil {
+		e.t.Fatalf("running tak: %v", err)
+	}
+	return result{buf.String(), code}
+}
+
+func TestStartNewServiceAsksThenScaffolds(t *testing.T) {
+	e := newEnv(t)
+	// new, name, default group, port 9090, no GitHub owner, go ahead
+	r := e.takIn("", "1\nbilling-api\n\n9090\n\n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "what are we working on?", "Here is what tak will do:",
+		"Command: tak new billing-api --group com.example --port 9090", "Created billing-api")
+	if !exists(e, "billing-api/pom.xml") {
+		t.Fatal("service was not scaffolded")
+	}
+}
+
+func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	// existing, repo, default base, description, ticket, accept suggested branch, go ahead
+	r := e.takIn("", "2\n"+repo+"\n\nAdd retry\nPAY-42\n\ny\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "New branch name [feature/pay-42-add-retry]", "== Gate: branch ==")
+	if exists(e, "orders") {
+		t.Fatal("nothing may be cloned before approval")
+	}
+	wantCode(t, e.tak("", "approve"), 0)
+	if got := e.git("orders", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/pay-42-add-retry" {
+		t.Fatalf("branch = %q", got)
+	}
+}
+
+func TestStartSayNoChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	r := e.takIn("", "1\nbilling-api\n\n\n\nn\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Stopped. Nothing was changed.")
+	if exists(e, "billing-api") {
+		t.Fatal("answering n must not create anything")
+	}
+}
+
+func TestStartRefusesProtectedBranch(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	r := e.takIn("", "2\n"+repo+"\n\n\n\nmain\n", "start")
+	wantCode(t, r, 1)
+	wantOut(t, r, "protected branch")
+}
+
+func TestPlainTakWithoutTerminalPrintsHelp(t *testing.T) {
+	e := newEnv(t)
+	r := e.takIn("", "")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Usage:")
+}

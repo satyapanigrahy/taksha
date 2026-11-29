@@ -57,6 +57,10 @@ go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 
+# Not sure which command? Just run tak. It asks "new or existing service?",
+# asks a few questions, shows the plan, and stops at the gate as usual.
+tak
+
 # 2. Scaffold a Spring Boot 3 / Java 21 service
 tak new orders-api --group com.example
 cd orders-api && mvn verify

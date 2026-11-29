@@ -39,6 +39,7 @@ func init() {
 const usage = `tak: take a service from code to cloud, with your approval at every gate.
 
 Usage:
+  tak                 (or tak start) asks: new or existing service? Then shows the plan
   tak new <name> [--group com.example] [--dir .] [--port 8080] [--github <owner>]
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
@@ -69,12 +70,17 @@ func main() {
 }
 
 func runCLI(args []string, in io.Reader, out io.Writer) error {
+	shared := bufio.NewReader(in)
+	if len(args) == 0 && in == os.Stdin && interactive() {
+		return cmdStart(shared, out)
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		fmt.Fprint(out, usage)
 		return nil
 	}
-	shared := bufio.NewReader(in)
 	switch args[0] {
+	case "start":
+		return cmdStart(shared, out)
 	case "new":
 		return cmdNew(args[1:], shared, out)
 	case "change":
