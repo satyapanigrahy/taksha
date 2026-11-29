@@ -34,7 +34,8 @@ Usage:
   tak status
   tak version
 
-Approve a gate by typing "tathastu". Anything else stops the step.
+Approve a gate by typing "approve" (or your own word via TAKSHA_APPROVE_WORD).
+Anything else stops the step. Destroy asks you to type the service name.
 --yes skips gates (except destroy) only when TAKSHA_ENV=dev.
 `
 

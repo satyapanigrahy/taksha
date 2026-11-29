@@ -2,7 +2,7 @@
 
 **Take a service from code to cloud, with your approval at every gate.**
 
-Taksha is an open-source agent for the full service lifecycle. It scaffolds a new service or changes an existing one, opens the pull request, loops on your review, runs the pipeline, and deploys to AWS, Azure or GCP. Before every step that matters, it stops and waits for you to type **`tathastu`** ("so be it").
+Taksha is an open-source agent for the full service lifecycle. It scaffolds a new service or changes an existing one, opens the pull request, loops on your review, runs the pipeline, and deploys to AWS, Azure or GCP. Before every step that matters, it stops and waits for you to type **`approve`**. Prefer another word? Set `TAKSHA_APPROVE_WORD` (for example `astu`, Sanskrit for "let it be").
 
 It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin on top of a plain Go CLI, `tak`, so it also works on its own and in CI.
 
@@ -44,7 +44,7 @@ cd orders-api && mvn verify
 # 3. Change an existing service on a new branch
 tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"
 tak change pr --base main --title "Add retry to payment client"
-tak change merge 7          # checks must be green, then type: tathastu
+tak change merge 7          # checks must be green, then type: approve
 ```
 
 ### As a Claude Code plugin

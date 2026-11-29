@@ -17,11 +17,11 @@ func TestAsk(t *testing.T) {
 		auto    bool
 		wantErr bool
 	}{
-		{"approval word", "tathastu\n", "", false, false},
+		{"approval word", "approve\n", "", false, false},
 		{"yes is not enough", "yes\n", "", false, true},
 		{"empty input", "", "", false, true},
 		{"auto approve", "", "", true, false},
-		{"destroy needs typed name", "tathastu\n", "orders-api", true, true},
+		{"destroy needs typed name", "approve\n", "orders-api", true, true},
 		{"destroy confirmed", "orders-api\n", "orders-api", false, false},
 	}
 	for _, c := range cases {
@@ -44,5 +44,26 @@ func TestAsk(t *testing.T) {
 				t.Fatalf("audit log has no entry: %s", log)
 			}
 		})
+	}
+}
+
+func TestWord(t *testing.T) {
+	cases := map[string]string{"": "approve", "astu": "astu", "tathastu": "tathastu", "y": "approve", "YES": "approve", "ok": "approve", "go": "approve", "two words": "approve"}
+	for env, want := range cases {
+		t.Setenv(WordEnv, env)
+		if got := Word(); got != want {
+			t.Errorf("%s=%q: got %q, want %q", WordEnv, env, got, want)
+		}
+	}
+}
+
+func TestAskCustomWord(t *testing.T) {
+	t.Setenv(WordEnv, "astu")
+	g := &Gate{In: strings.NewReader("approve\nastu\n"), Out: &bytes.Buffer{}, Root: t.TempDir()}
+	if g.Ask(Request{Step: "x", Title: "x"}) == nil {
+		t.Fatal("default word must not work when a custom word is set")
+	}
+	if err := g.Ask(Request{Step: "x", Title: "x"}); err != nil {
+		t.Fatalf("custom word should approve: %v", err)
 	}
 }

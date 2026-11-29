@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Taksha guardrail hook (Claude Code PreToolUse, Bash tool).
 # Reads the hook JSON on stdin. Exit 2 blocks the command and tells Claude why.
-# Gated steps must go through `tak`, which asks the human for "tathastu".
+# Gated steps must go through `tak`, which asks the human for the approval word.
 set -euo pipefail
 
 input="$(cat)"
@@ -41,7 +41,7 @@ fi
 # Gated tak steps: force Claude Code to ask the human, even in auto-accept mode.
 # This is the in-chat gate; tak also records the decision in .taksha/log.jsonl.
 if printf '%s' "$c" | grep -Eq '(^|[;&| ])tak (change (start|merge)|new [^;&|]*--github|deploy|pipeline)'; then
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Taksha gate: this step changes a repository or cloud resources. Approve only if you replied tathastu."}}'
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Taksha gate: this step changes a repository or cloud resources. Approve only if you replied with the approval word."}}'
   exit 0
 fi
 

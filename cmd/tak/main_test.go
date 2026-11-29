@@ -11,7 +11,7 @@ import (
 
 func TestHelpAndVersion(t *testing.T) {
 	var out bytes.Buffer
-	if err := runCLI(nil, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "tathastu") {
+	if err := runCLI(nil, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "approve") {
 		t.Fatalf("help: %v %q", err, out.String())
 	}
 	out.Reset()

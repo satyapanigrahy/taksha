@@ -3,7 +3,7 @@
 // Every step that changes something outside the developer's working copy
 // (creating a branch, merging, committing a pipeline, applying or destroying
 // infrastructure) must pass a gate. A gate shows what will happen and waits
-// for the approval word. Anything else is a "no".
+// for the approval word ("approve" by default). Anything else is a "no".
 package gate
 
 import (
@@ -11,13 +11,31 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/satyapanigrahy/taksha/internal/audit"
 )
 
-// Word is what the user types to approve a gate: "so be it".
-const Word = "tathastu"
+// DefaultWord is what the user types to approve a gate.
+const DefaultWord = "approve"
+
+// WordEnv overrides the approval word, e.g. TAKSHA_APPROVE_WORD=astu.
+const WordEnv = "TAKSHA_APPROVE_WORD"
+
+// reflexWords are refused as approval words: people type them without reading.
+var reflexWords = map[string]bool{"y": true, "yes": true, "ok": true, "okay": true, "sure": true}
+
+// Word returns the approval word: TAKSHA_APPROVE_WORD if set and safe,
+// otherwise DefaultWord. Words shorter than 3 letters or reflex answers
+// such as "y" or "yes" fall back to the default.
+func Word() string {
+	w := strings.TrimSpace(os.Getenv(WordEnv))
+	if len(w) < 3 || reflexWords[strings.ToLower(w)] || strings.ContainsAny(w, " \t") {
+		return DefaultWord
+	}
+	return w
+}
 
 // ErrDeclined is returned when the user does not approve.
 var ErrDeclined = errors.New("not approved")
@@ -53,7 +71,7 @@ func (g *Gate) Ask(r Request) error {
 	for _, d := range r.Details {
 		fmt.Fprintf(g.Out, "  - %s\n", d)
 	}
-	want := Word
+	want := Word()
 	if r.Confirm != "" {
 		want = r.Confirm
 	}

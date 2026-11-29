@@ -27,7 +27,7 @@ ask() { # command that must produce an "ask" decision
   out="$(printf '{"tool_name":"Bash","tool_input":{"command":%s}}' "$(printf '%s' "$cmd" | jq -Rs .)" | "$here/guard.sh" 2>/dev/null)"
   if ! printf '%s' "$out" | grep -q '"permissionDecision":"ask"'; then echo "FAIL (no ask): $cmd"; fail=1; fi
 }
-ask "printf 'tathastu\\n' | tak change merge 12"
+ask "printf 'approve\\n' | tak change merge 12"
 ask "tak change start --repo x --base develop --branch feature/a"
 ask "tak new orders-api --github satyapanigrahy"
 ask "tak deploy"
