@@ -651,7 +651,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	// existing, repo, default base, description, ticket, accept suggested branch, go ahead
 	r := e.takIn("", "2\n"+repo+"\n\nAdd retry\nPAY-42\n\ny\n", "start")
 	wantCode(t, r, 3)
-	wantOut(t, r, "New branch name [feature/pay-42-add-retry]", "== Gate: branch ==")
+	wantOut(t, r, "New branch name (suggested, Enter to accept) [feature/pay-42-add-retry]", "== Gate: branch ==")
 	if exists(e, "orders") {
 		t.Fatal("nothing may be cloned before approval")
 	}
@@ -811,4 +811,52 @@ func TestPromptAgentMissingOrIdle(t *testing.T) {
 	r = e.takWith("", []string{"FAKE_AGENT_NOOP=1"}, "approve")
 	wantCode(t, r, 1)
 	wantOut(t, r, "made no changes")
+}
+
+// ---------- names from the prompt ----------
+
+func TestNewNamesServiceFromPrompt(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new", "--prompt", "Build an employee service that stores leave requests", "--skip-tests")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Service name from your prompt: employee-service", "== Gate: code ==")
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the agent's work on feature/scaffold-employee-service")
+	if !exists(e, "employee-service/pom.xml") {
+		t.Fatal("service was not created under the suggested name")
+	}
+}
+
+func TestNewWithoutNameOrPromptIsRefused(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "new")
+	wantCode(t, r, 1)
+	wantOut(t, r, "usage: tak new <name>")
+}
+
+func TestStartNewSuggestsNameFromPrompt(t *testing.T) {
+	e := newEnv(t)
+	// new, prompt, accept suggested name, group, port, branch, no owner, go ahead
+	r := e.takIn("", "1\nCreate a REST API for customer orders\n\n\n\n\n\n\n", "start")
+	wantCode(t, r, 3) // stops at the code gate
+	wantOut(t, r, "Service name (suggested from your prompt, Enter to accept) [customer-orders-api]",
+		"Feature branch for the first code [feature/scaffold-customer-orders-api]",
+		"Command: tak new customer-orders-api")
+}
+
+func TestStartExistingSuggestsShortBranchFromLongPrompt(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	r := e.takIn("", "2\n"+repo+"\n\nAdd an endpoint that returns the list of employees in a department with paging\n\n\ny\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "[feature/add-endpoint-returns-list-employees]", "== Gate: branch ==")
+}
+
+func TestChangeStartBranchFromTicketAlone(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	r := e.tak("", "change", "start", "--repo", repo, "--base", "main", "--ticket", "EMP-7")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Suggested branch: feature/emp-7", "== Gate: branch ==")
 }

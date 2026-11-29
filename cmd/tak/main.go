@@ -21,6 +21,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/doctor"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
+	"github.com/satyapanigrahy/taksha/internal/naming"
 	"github.com/satyapanigrahy/taksha/internal/project"
 	"github.com/satyapanigrahy/taksha/internal/review"
 	"github.com/satyapanigrahy/taksha/internal/run"
@@ -44,7 +45,7 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 
 Usage:
   tak                 (or tak start) asks: new or existing service? Then shows the plan
-  tak new <name> [--prompt "what to build"] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
+  tak new [name] [--prompt "what to build"] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
@@ -188,10 +189,18 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if len(pos) != 1 {
-		return errors.New("usage: tak new <name> [flags]")
+	if len(pos) > 1 || (len(pos) == 0 && *prompt == "") {
+		return errors.New("usage: tak new <name> [flags], or tak new --prompt \"...\" to name it from the prompt")
 	}
-	name := pos[0]
+	var name string
+	if len(pos) == 1 {
+		name = pos[0]
+	} else {
+		if name = naming.Service(*prompt); name == "" {
+			return errors.New("could not pick a service name from the prompt; give one: tak new <name> --prompt \"...\"")
+		}
+		fmt.Fprintln(out, "Service name from your prompt:", name)
+	}
 	dest := filepath.Join(*dir, name)
 	if *prompt != "" {
 		if err := agent.Check(); err != nil {
@@ -450,8 +459,8 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 			if *desc == "" && *prompt != "" {
 				*desc = *prompt
 			}
-			if *desc == "" {
-				return errors.New("give --branch, or --desc (and optionally --ticket) to get a suggested name")
+			if *desc == "" && *ticket == "" {
+				return errors.New("give --branch, or --prompt, --desc or --ticket to get a suggested name")
 			}
 			*branch = gitflow.SuggestBranch(*ticket, *desc)
 			fmt.Fprintln(out, "Suggested branch:", *branch)

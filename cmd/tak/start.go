@@ -13,6 +13,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/agent"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
+	"github.com/satyapanigrahy/taksha/internal/naming"
 )
 
 // cmdStart asks what you want to do, shows the plan, then runs the matching
@@ -83,7 +84,11 @@ func askNew(a asker) ([]string, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	name, err := a.ask("Service name (e.g. orders-api)", "")
+	nameQ, suggested := "Service name (e.g. orders-api)", naming.Service(prompt)
+	if suggested != "" {
+		nameQ = "Service name (suggested from your prompt, Enter to accept)"
+	}
+	name, err := a.ask(nameQ, suggested)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -156,11 +161,11 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	suggested := ""
-	if desc != "" {
-		suggested = gitflow.SuggestBranch(ticket, desc)
+	branchQ, suggested := "New branch name", gitflow.SuggestBranch(ticket, desc)
+	if suggested != "" {
+		branchQ = "New branch name (suggested, Enter to accept)"
 	}
-	branch, err := a.ask("New branch name", suggested)
+	branch, err := a.ask(branchQ, suggested)
 	if err != nil {
 		return nil, nil, nil, err
 	}

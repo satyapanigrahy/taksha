@@ -18,7 +18,7 @@ func TestValidBranch(t *testing.T) {
 }
 
 func TestSuggestBranch(t *testing.T) {
-	if got := SuggestBranch("PAY-42", "Add retry to Fiserv client!"); got != "feature/pay-42-add-retry-to-fiserv-client" {
+	if got := SuggestBranch("PAY-42", "Add retry to Fiserv client!"); got != "feature/pay-42-add-retry-fiserv-client" {
 		t.Fatalf("got %q", got)
 	}
 	if got := SuggestBranch("", "Health check"); got != "feature/health-check" {
