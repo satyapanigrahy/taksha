@@ -1,0 +1,14 @@
+{
+  "name": "taksha",
+  "owner": {
+    "name": "Satya Panigrahy",
+    "url": "https://github.com/satyapanigrahy"
+  },
+  "plugins": [
+    {
+      "name": "taksha",
+      "source": "./",
+      "description": "Code to cloud with human approval gates."
+    }
+  ]
+}

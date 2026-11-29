@@ -1,0 +1,13 @@
+{
+  "name": "taksha",
+  "version": "0.1.0",
+  "description": "Take a service from code to cloud with a human approval gate at every step: scaffold or change code, open and merge PRs, run pipelines, deploy to AWS, Azure or GCP.",
+  "author": {
+    "name": "Satya Panigrahy",
+    "url": "https://github.com/satyapanigrahy"
+  },
+  "homepage": "https://github.com/satyapanigrahy/taksha",
+  "repository": "https://github.com/satyapanigrahy/taksha",
+  "license": "Apache-2.0",
+  "keywords": ["devops", "platform-engineering", "terraform", "github-actions", "spring-boot", "human-in-the-loop"]
+}

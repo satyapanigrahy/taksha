@@ -1,0 +1,50 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - name: Format
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go build ./cmd/tak
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate plugin JSON
+        run: |
+          jq -e .name .claude-plugin/plugin.json
+          jq -e '.plugins | length > 0' .claude-plugin/marketplace.json
+          jq -e .hooks hooks/hooks.json
+      - name: Shellcheck hooks
+        run: shellcheck hooks/*.sh
+      - name: Hook tests
+        run: bash hooks/guard_test.sh
+  template:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Scaffold and build a sample service
+        run: |
+          git config --global user.name ci && git config --global user.email ci@example.com
+          go run ./cmd/tak new sample-api --dir "$RUNNER_TEMP" --group io.taksha
+          cd "$RUNNER_TEMP/sample-api" && mvn -B verify

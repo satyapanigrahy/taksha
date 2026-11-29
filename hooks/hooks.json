@@ -1,0 +1,16 @@
+{
+  "description": "Taksha guardrails: block commands that would skip a human approval gate.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/guard.sh"
+          }
+        ]
+      }
+    ]
+  }
+}
