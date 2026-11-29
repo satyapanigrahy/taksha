@@ -16,6 +16,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
+	"github.com/satyapanigrahy/taksha/internal/project"
 	"github.com/satyapanigrahy/taksha/internal/run"
 	"github.com/satyapanigrahy/taksha/internal/scaffold"
 )
@@ -27,12 +28,13 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 Usage:
   tak new <name> [--group com.example] [--dir .] [--port 8080] [--github <owner>]
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>]
-  tak change pr --base <branch> --title <text> [--body <text>]
+  tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
   tak pipeline        (phase 2)
   tak deploy          (phase 3)
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
+  tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
   tak status
   tak version
 
@@ -73,6 +75,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdApprove(shared, out)
 	case "reject":
 		return cmdReject(out)
+	case "test":
+		return cmdTest(out)
 	case "status":
 		return cmdStatus(out)
 	case "version":
@@ -215,6 +219,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	dir := fs.String("dir", "", "where to clone (default: repo name)")
 	title := fs.String("title", "", "pull request title")
 	body := fs.String("body", "Opened by Taksha. Review, comment, and approve when ready.", "pull request body")
+	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -253,6 +258,11 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 			return errors.New("--base and --title are required")
 		}
 		if err := run.Need("git", "gh"); err != nil {
+			return err
+		}
+		if *skipTests {
+			fmt.Fprintln(out, "Skipping tests (--skip-tests). Say so in the PR description.")
+		} else if err := runTests(out, c.dryRun); err != nil {
 			return err
 		}
 		return f.OpenPR(*base, *title, *body)
@@ -310,6 +320,33 @@ func cmdReject(out io.Writer) error {
 	return nil
 }
 
+// runTests builds and tests the repo in the current directory. An unknown
+// build setup is reported, not treated as a failure.
+func runTests(out io.Writer, dryRun bool) error {
+	p, ok := project.Detect(".")
+	if !ok {
+		fmt.Fprintln(out, "No known build tool found here, so no tests were run.")
+		return nil
+	}
+	fmt.Fprintf(out, "Detected a %s project. Running its tests:\n", p.Kind)
+	if err := run.Need(p.Test[0]); err != nil && !strings.HasPrefix(p.Test[0], "./") {
+		return fmt.Errorf("%w; install it, or use --skip-tests", err)
+	}
+	r := &run.Runner{Out: out, DryRun: dryRun}
+	if err := r.Run(p.Test[0], p.Test[1:]...); err != nil {
+		return fmt.Errorf("tests failed (%s); fix them before opening a PR", strings.Join(p.Test, " "))
+	}
+	fmt.Fprintln(out, "Tests passed.")
+	return nil
+}
+
+func cmdTest(out io.Writer) error {
+	if _, ok := project.Detect("."); !ok {
+		return errors.New("no known build tool found here (looked for Maven, Gradle, Go, npm/yarn/pnpm, Python, Rust and a Makefile test target)")
+	}
+	return runTests(out, false)
+}
+
 func cmdStatus(out io.Writer) error {
 	r := &run.Runner{Out: out}
 	if b, err := r.Output("git", "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
@@ -319,6 +356,9 @@ func cmdStatus(out io.Writer) error {
 	}
 	if pr, err := r.Output("gh", "pr", "view", "--json", "number,state,reviewDecision", "--jq", `"PR #\(.number): \(.state), review \(.reviewDecision)"`); err == nil && pr != "" {
 		fmt.Fprintln(out, pr)
+	}
+	if p, ok := project.Detect("."); ok {
+		fmt.Fprintf(out, "Project: %s (tests: %s)\n", p.Kind, strings.Join(p.Test, " "))
 	}
 	if p, err := gate.Load("."); err == nil {
 		fmt.Fprintf(out, "Waiting for approval: %s: %s (run `tak approve` or `tak reject`)\n", p.Request.Step, p.Request.Title)
