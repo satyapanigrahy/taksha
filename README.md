@@ -134,4 +134,4 @@ See [test/README.md](test/README.md) for what each suite covers.
 
 ## License
 
-[Apache 2.0](LICENSE)
+[Apache 2.0](LICENSE). The code is open; the name "Taksha" is not covered by the licence, see [TRADEMARKS.md](TRADEMARKS.md).
