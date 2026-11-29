@@ -1,0 +1,24 @@
+# Builds tak for macOS, Linux and Windows when a v* tag is pushed.
+version: 2
+project_name: taksha
+builds:
+  - id: tak
+    main: ./cmd/tak
+    binary: tak
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin, windows]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{ .Version }}
+archives:
+  - id: tak
+    name_template: "tak_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [LICENSE, README.md]
+checksum:
+  name_template: checksums.txt
+changelog:
+  sort: asc

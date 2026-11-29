@@ -46,8 +46,8 @@ Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or 
 ## Quick start
 
 ```bash
-# 1. Install the CLI (Go 1.22+)
-go install github.com/satyapanigrahy/taksha/cmd/tak@latest
+# 1. Install the CLI (macOS or Linux)
+curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
 
 # 2. Scaffold a Spring Boot 3 / Java 21 service
 tak new orders-api --group com.example
@@ -60,6 +60,8 @@ tak change pr --base main --title "Add retry to payment client"
 tak change merge 7          # checks must be green; stops at the merge gate
 tak approve                 # you approve, Taksha merges
 ```
+
+Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 
 ### As a Claude Code plugin
 

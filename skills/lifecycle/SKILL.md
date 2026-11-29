@@ -14,7 +14,7 @@ Taksha takes one service through three stages. Each ends at a human gate (see th
 Always start by checking `tak version`. If `tak` is missing, tell the user to install it:
 
 ```bash
-go install github.com/satyapanigrahy/taksha/cmd/tak@latest
+curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
 ```
 
 Use `tak status` to find where a service is. Keep the user informed in short, plain updates and name the next step after each stage.
