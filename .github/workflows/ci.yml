@@ -69,15 +69,20 @@ jobs:
 
   install-windows:
     runs-on: windows-latest
-    strategy:
-      matrix:
-        shell: [pwsh, powershell]
     steps:
       - uses: actions/checkout@v4
-      - name: Install the latest release with install.ps1
-        shell: ${{ matrix.shell }}
+      - name: install.ps1 under PowerShell 7
+        shell: pwsh
         run: |
-          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak'
+          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak-pwsh'
+          Get-Content -Raw .\install.ps1 | Invoke-Expression
+          $v = & (Join-Path $env:TAK_INSTALL_DIR 'tak.exe') version
+          if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
+          Write-Host "OK: $v"
+      - name: install.ps1 under Windows PowerShell 5.1
+        shell: powershell
+        run: |
+          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak-ps5'
           Get-Content -Raw .\install.ps1 | Invoke-Expression
           $v = & (Join-Path $env:TAK_INSTALL_DIR 'tak.exe') version
           if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
