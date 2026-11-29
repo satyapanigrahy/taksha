@@ -18,4 +18,5 @@ if ! mvn -q -B verify > "$work/mvn.log" 2>&1; then
 fi
 grep -h "Tests run" target/surefire-reports/*.txt
 ls target/sample-api-*.jar >/dev/null || { echo "FAIL: no jar built"; exit 1; }
+[ -s target/site/jacoco/jacoco.csv ] || { echo "FAIL: no JaCoCo coverage report"; exit 1; }
 echo "template: generated service builds and its tests pass"

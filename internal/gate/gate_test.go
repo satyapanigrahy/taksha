@@ -108,3 +108,34 @@ func TestAuditLogRecordsDecisions(t *testing.T) {
 		t.Fatalf("audit log should hold both decisions:\n%s", s)
 	}
 }
+
+func TestPromptYesApprovesAndAudits(t *testing.T) {
+	g, out := newGate(t)
+	asked := 0
+	g.Prompt = func(Request) (bool, error) { asked++; return true, nil }
+	if err := g.Ask(Request{Step: "pr", Title: "Open PR", Ref: "x"}); err != nil {
+		t.Fatal(err)
+	}
+	if asked != 1 || !strings.Contains(out.String(), "== Gate: pr ==") {
+		t.Fatalf("prompt not shown: asked=%d\n%s", asked, out)
+	}
+	if _, err := Load(g.Root); !errors.Is(err, ErrNoPending) {
+		t.Fatalf("terminal approval must not leave a pending request: %v", err)
+	}
+	log, _ := os.ReadFile(filepath.Join(g.Root, ".taksha", "log.jsonl"))
+	if !strings.Contains(string(log), `"approved":true`) || !strings.Contains(string(log), "(terminal)") {
+		t.Fatalf("audit missing: %s", log)
+	}
+}
+
+func TestPromptNoDeclines(t *testing.T) {
+	g, _ := newGate(t)
+	g.Prompt = func(Request) (bool, error) { return false, nil }
+	if err := g.Ask(Request{Step: "repo", Title: "Create repo", Ref: "a/b"}); !errors.Is(err, ErrDeclined) {
+		t.Fatalf("want ErrDeclined, got %v", err)
+	}
+	log, _ := os.ReadFile(filepath.Join(g.Root, ".taksha", "log.jsonl"))
+	if !strings.Contains(string(log), `"approved":false`) {
+		t.Fatalf("a no must be audited: %s", log)
+	}
+}

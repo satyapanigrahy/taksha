@@ -36,6 +36,7 @@ $ tak approve        # merges PR 7
 | --- | --- |
 | branch | repo, base branch, new branch name |
 | repo | the GitHub repository to create |
+| pr | branch into main, test result and coverage; then Taksha posts its review on the PR |
 | merge | PR, diff summary, green checks |
 | pipeline | the generated workflow YAML |
 | apply | Terraform plan summary and monthly cost |

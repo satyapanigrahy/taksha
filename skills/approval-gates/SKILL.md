@@ -13,10 +13,19 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | --- | --- | --- |
 | branch | `tak change start` | repo, base branch, new branch name |
 | repo | `tak new --github` | owner/name, visibility, feature branch, PR into main |
+| pr | `tak change pr`, `tak new --github` | branch into base, test result and coverage; after approval Taksha opens the PR and posts its review comment |
 | merge | `tak change merge` | PR link, diff summary, test and check results |
 | pipeline | `tak pipeline` (phase 2) | the generated YAML |
 | apply | `tak deploy` (phase 3) | plan summary: adds, changes, destroys, monthly cost |
 | destroy | `tak destroy` (phase 3) | every resource to delete; `tak approve` asks for the service name |
+
+## In a person's own terminal
+
+When a person runs the guided `tak` (or `tak start`) in a real terminal, each gate asks "Approve this step? (y/n)" right there, and the answer is written to `.taksha/log.jsonl` as "(terminal)". This never happens for scripts or for you: without a real terminal, every gate stops and waits for `tak approve`. Never wrap `tak` in `script`, `expect`, `unbuffer` or any fake terminal to answer gates yourself; the guardrail hook blocks it.
+
+## Taksha's PR review
+
+After the pr gate, Taksha posts a review comment on the PR: tests and coverage, the size of the change, and checks for secrets, large files and a CI workflow. It informs the human reviewer. It never approves or merges; merging always goes through the merge gate.
 
 ## How to run a gate
 
