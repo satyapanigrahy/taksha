@@ -125,13 +125,22 @@ func (e *env) git(dir string, args ...string) string {
 // remote creates a bare repo with one commit on main and returns its path.
 func (e *env) remote(name string) string {
 	e.t.Helper()
+	return e.remoteWith(name, map[string]string{"README.md": "# " + name + "\n"})
+}
+
+// remoteWith is remote with the given files in the first commit.
+func (e *env) remoteWith(name string, files map[string]string) string {
+	e.t.Helper()
 	bare := filepath.Join(e.root, "remotes", name+".git")
 	must(e.t, os.MkdirAll(bare, 0o755))
 	e.git("remotes/"+name+".git", "init", "-q", "--bare", "-b", "main")
 	seed := "seed-" + name
 	must(e.t, os.MkdirAll(filepath.Join(e.root, seed), 0o755))
 	e.git(seed, "init", "-q", "-b", "main")
-	must(e.t, os.WriteFile(filepath.Join(e.root, seed, "README.md"), []byte("# "+name+"\n"), 0o644))
+	for f, body := range files {
+		must(e.t, os.MkdirAll(filepath.Dir(filepath.Join(e.root, seed, f)), 0o755))
+		must(e.t, os.WriteFile(filepath.Join(e.root, seed, f), []byte(body), 0o644))
+	}
 	e.git(seed, "add", ".")
 	e.git(seed, "commit", "-q", "-m", "init")
 	e.git(seed, "push", "-q", bare, "main")
@@ -435,4 +444,71 @@ func TestAuditLogRecordsEveryDecision(t *testing.T) {
 		t.Fatalf("unexpected log:\n%s", b)
 	}
 	wantOut(t, e.tak("svc", "status"), "Last gate decisions")
+}
+
+// ---------- any-language repos ----------
+
+var goService = map[string]string{
+	"go.mod":       "module example.com/calc\n\ngo 1.22\n",
+	"calc.go":      "package calc\n\nfunc Add(a, b int) int { return a + b }\n",
+	"calc_test.go": "package calc\n\nimport \"testing\"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 2) != 4 {\n\t\tt.Fatal(\"2+2\")\n\t}\n}\n",
+}
+
+func cloneOnBranch(e *env, files map[string]string, branch string) {
+	e.t.Helper()
+	repo := e.remoteWith("calc", files)
+	wantCode(e.t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", branch), 3)
+	wantCode(e.t, e.tak("", "approve"), 0)
+}
+
+func TestTakTestDetectsAndRunsGoTests(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "test")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Detected a go project", "Tests passed")
+	wantOut(t, e.tak("calc", "status"), "Project: go (tests: go test ./...)")
+}
+
+func TestTakTestUnknownProject(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("empty")
+	r := e.tak("empty", "test")
+	wantCode(t, r, 1)
+	wantOut(t, r, "no known build tool")
+}
+
+func TestPRRefusedWhenTestsFail(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/break")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "calc.go"), []byte("package calc\n\nfunc Add(a, b int) int { return a - b }\n"), 0o644))
+	e.git("calc", "commit", "-q", "-am", "oops")
+
+	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Broken")
+	wantCode(t, r, 1)
+	wantOut(t, r, "tests failed")
+	if strings.Contains(e.git("remotes/calc.git", "branch"), "feature/break") {
+		t.Fatal("a branch with failing tests must not be pushed")
+	}
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatal("no PR may be opened when tests fail")
+	}
+
+	r = e.tak("calc", "change", "pr", "--base", "main", "--title", "Broken", "--skip-tests")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Skipping tests")
+}
+
+func TestPRRunsTestsThenOpens(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/ok")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes\n"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "notes")
+	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Notes")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Tests passed")
+	if !strings.Contains(e.ghCalls(), "pr create --base main --title Notes") {
+		t.Fatalf("PR not opened: %s", e.ghCalls())
+	}
 }

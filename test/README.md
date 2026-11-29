@@ -11,7 +11,7 @@ bash test/run-all.sh --quick   # skip the slow Maven template build
 | --- | --- | --- |
 | Format, go vet | Code is formatted and passes static checks | whole repo |
 | Unit tests | Gates, approvals, branch rules, scaffolding work in isolation | `internal/*/…_test.go`, `cmd/tak` |
-| End-to-end CLI | The real `tak` binary against real git repos and a fake `gh`: every gate stops, `tak approve` acts once, `tak reject` cancels, approvals expire, protected branches are refused, failing checks block a merge, the audit log records every decision | `test/e2e/` |
+| End-to-end CLI | The real `tak` binary against real git repos and a fake `gh`: every gate stops, `tak approve` acts once, `tak reject` cancels, approvals expire, protected branches are refused, failing checks block a merge, the audit log records every decision; `tak test` detects the build tool and a PR is refused when tests fail | `test/e2e/` |
 | Guardrail hook | Claude Code cannot force-push, push to `main`, merge or `terraform apply` directly; `tak approve` always asks the human | `hooks/guard_test.sh` |
 | Install script | `install.sh` installs the right binary and refuses a tampered download | `test/install/` |
 | Plugin manifest | Plugin, marketplace and hook files are valid; every command and skill has front matter | `.claude-plugin/`, `commands/`, `skills/` |

@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak test`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -56,7 +56,8 @@ cd orders-api && mvn verify
 # 3. Change an existing service on a new branch
 tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"   # stops at the branch gate
 tak approve                 # clones and creates the branch
-tak change pr --base main --title "Add retry to payment client"
+tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Make and runs the tests
+tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate
 tak approve                 # you approve, Taksha merges
 ```
