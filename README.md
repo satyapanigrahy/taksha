@@ -1,0 +1,116 @@
+# Taksha
+
+**Take a service from code to cloud, with your approval at every gate.**
+
+Taksha is an open-source agent for the full service lifecycle. It scaffolds a new service or changes an existing one, opens the pull request, loops on your review, runs the pipeline, and deploys to AWS, Azure or GCP. Before every step that matters, it stops and waits for you to run **`tak approve`**.
+
+It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin on top of a plain Go CLI, `tak`, so it also works on its own and in CI.
+
+> Named after **Taksha**, founder of Takshashila, one of the world's first great universities. The root *taksh* means to shape and build.
+
+## Status
+
+Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+
+## How it works
+
+```
+ 1 · Code       new or existing ─▶ branch ─▶ change + test ─▶ PR ─▶ [merge gate]
+ 2 · Pipeline   generate or detect ─▶ run ─▶ report ─▶ [pipeline gate]
+ 3 · Deploy     pick a cloud ─▶ terraform plan + cost ─▶ [apply gate] ─▶ live URL
+```
+
+Gated commands never act on the first run. They show what they will do and wait:
+
+```
+$ tak change merge 7
+== Gate: merge ==
+Squash-merge PR 7
+  - All required checks passed
+Nothing has changed yet. Run `tak approve` to go ahead, or `tak reject` to cancel.
+
+$ tak approve        # merges PR 7
+```
+
+| Gate | What you see before you approve |
+| --- | --- |
+| branch | repo, base branch, new branch name |
+| repo | the GitHub repository to create |
+| merge | PR, diff summary, green checks |
+| pipeline | the generated workflow YAML |
+| apply | Terraform plan summary and monthly cost |
+| destroy | every resource to delete; `tak approve` asks you to type the service name |
+
+Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or not). A waiting request expires after 30 minutes and can be approved once.
+
+## Quick start
+
+```bash
+# 1. Install the CLI (macOS or Linux)
+curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
+
+# 2. Scaffold a Spring Boot 3 / Java 21 service
+tak new orders-api --group com.example
+cd orders-api && mvn verify
+
+# 3. Change an existing service on a new branch
+tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"   # stops at the branch gate
+tak approve                 # clones and creates the branch
+tak change pr --base main --title "Add retry to payment client"
+tak change merge 7          # checks must be green; stops at the merge gate
+tak approve                 # you approve, Taksha merges
+```
+
+Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
+
+### As a Claude Code plugin
+
+```
+/plugin marketplace add satyapanigrahy/taksha
+/plugin install taksha@taksha
+```
+
+Then use `/tak-new`, `/tak-change`, `/tak-pipeline`, `/tak-deploy` and `/tak-status`. The plugin's skills teach Claude the gate rules, and its hook blocks force pushes, direct pushes to `main`/`develop`, `gh pr merge`, and `terraform apply`/`destroy`, so a gate cannot be skipped by a prompt.
+
+## Design decisions
+
+- **Plugin first, MCP server later.** All real work lives in the `tak` CLI. The plugin (now) and an MCP server (phase 4) are thin front doors to it.
+- **Go** for a single static binary, the same ecosystem as Terraform, `gh` and `kubectl`.
+- **No long-lived cloud keys.** CI uses GitHub OIDC; locally Taksha uses your own `aws`, `az` and `gcloud` logins and never stores credentials.
+- **Approval is a command, not a prompt:** `tak approve` is a separate step only you take. In Claude Code, type `! tak approve`; if Claude runs it, the hook forces Claude Code to ask you first. The hook also blocks bypass commands.
+
+More in [docs/adr](docs/adr).
+
+## Repository layout
+
+```
+.claude-plugin/   plugin.json + marketplace.json
+commands/         slash commands (/tak-*)
+skills/           approval-gates, lifecycle
+hooks/            guardrail hook + tests
+cmd/tak/          CLI entry point
+internal/         gate, audit, gitflow, scaffold, run
+templates/        service templates (spring-boot)
+docs/adr/         architecture decision records
+```
+
+## Roadmap
+
+| Phase | Weeks | Done when |
+| --- | --- | --- |
+| 1 · Core + code | 1-3 | a real PR merged through the gate |
+| 2 · Pipeline | 4-5 | a scaffolded service is green in GitHub Actions |
+| 3 · Deploy | 6-8 | the same service is live on AWS, Azure and GCP |
+| 4 · Launch + MCP | 9-12 | v1.0 tagged, MCP server, demo video |
+
+## Development
+
+```bash
+go test ./...            # unit tests
+bash hooks/guard_test.sh # guardrail hook tests
+go build ./cmd/tak
+```
+
+## License
+
+[Apache 2.0](LICENSE)

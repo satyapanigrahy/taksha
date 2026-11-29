@@ -1,0 +1,23 @@
+# [[.Name]]
+
+Spring Boot 3 service (Java 21), scaffolded by [Taksha](https://github.com/satyapanigrahy/taksha).
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Liveness and readiness |
+| `GET /hello` | Sample endpoint |
+
+## Run locally
+
+```bash
+mvn spring-boot:run          # http://localhost:[[.Port]]/hello
+mvn verify                   # tests
+docker build -t [[.Name]] .  # container image
+```
+
+## Next steps with Taksha
+
+```bash
+tak pipeline   # generate the GitHub Actions pipeline
+tak deploy     # deploy to AWS, Azure or GCP
+```
