@@ -512,3 +512,25 @@ func TestPRRunsTestsThenOpens(t *testing.T) {
 		t.Fatalf("PR not opened: %s", e.ghCalls())
 	}
 }
+
+func TestDoctorReadyInConfiguredRepo(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/doc")
+	e.git("calc", "config", "user.name", "e2e")
+	e.git("calc", "config", "user.email", "e2e@example.com")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", ".gitignore"), []byte(".taksha/\n"), 0o644))
+	r := e.tak("calc", "doctor")
+	wantCode(t, r, 0)
+	wantOut(t, r, "ok    git:", "ok    gh sign-in", "ok    build tool (go)", "ok    .taksha ignored by git", "Ready.")
+}
+
+func TestDoctorExplainsWhatIsMissing(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/doc")
+	r := e.tak("calc", "doctor")
+	wantCode(t, r, 1)
+	wantOut(t, r, "FAIL  git identity", "FAIL  .taksha ignored by git", "add `.taksha/` to .gitignore", "required check(s) failed")
+	if strings.Contains(r.out, "FAIL  gh") {
+		t.Fatalf("gh is on PATH (fake) and signed in:\n%s", r.out)
+	}
+}
