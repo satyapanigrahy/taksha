@@ -41,6 +41,9 @@ func Write(root string, e Entry) error {
 	return json.NewEncoder(f).Encode(e)
 }
 
+// User is who is running tak, for the audit log.
+func User() string { return currentUser() }
+
 func currentUser() string {
 	for _, k := range []string{"TAKSHA_USER", "USER", "USERNAME"} {
 		if v := os.Getenv(k); v != "" {

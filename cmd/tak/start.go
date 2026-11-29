@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 )
 
@@ -17,6 +18,18 @@ import (
 // command. Gates still apply: nothing changes until `tak approve`.
 func cmdStart(in *bufio.Reader, out io.Writer) error {
 	a := asker{in: in, out: out}
+	if interactive() {
+		// A person is typing: answer each gate here instead of `tak approve`.
+		terminalPrompt = func(r gate.Request) (bool, error) {
+			if r.Confirm != "" {
+				typed, err := a.ask(fmt.Sprintf("Type %q to confirm", r.Confirm), "")
+				return typed == r.Confirm, err
+			}
+			ans, err := a.ask("Approve this step? (y/n)", "")
+			return strings.HasPrefix(strings.ToLower(ans), "y"), err
+		}
+		defer func() { terminalPrompt = nil }()
+	}
 	fmt.Fprintln(out, "Taksha: what are we working on?")
 	fmt.Fprintln(out, "  1) A new service")
 	fmt.Fprintln(out, "  2) An existing service")
@@ -92,7 +105,11 @@ func askNew(a asker) ([]string, []string, error) {
 	}
 	if owner != "" {
 		args = append(args, "--github", owner)
-		plan = append(plan, fmt.Sprintf("Stop at the repo gate; after `tak approve`, create github.com/%s/%s (private) and open a PR from %s into main", owner, name, branch))
+		plan = append(plan,
+			fmt.Sprintf("Ask you before creating the private repo github.com/%s/%s", owner, name),
+			"Build and run the tests locally, with coverage",
+			fmt.Sprintf("Ask you before opening a PR from %s into main, then post Taksha's review on it", branch),
+			"Merging stays with you: review the PR, then `tak change merge <number>`")
 	} else {
 		plan = append(plan, "Nothing is pushed; run it again with a GitHub owner when you want the repo and the PR")
 	}

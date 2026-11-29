@@ -4,8 +4,12 @@ package project
 
 import (
 	"bufio"
+	"encoding/csv"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -35,7 +39,7 @@ func Detect(dir string) (Project, bool) {
 		}
 		return Project{"gradle", []string{"gradle", "test"}}, true
 	case has("go.mod"):
-		return Project{"go", []string{"go", "test", "./..."}}, true
+		return Project{"go", []string{"go", "test", "-cover", "./..."}}, true
 	case has("package.json"):
 		switch {
 		case has("pnpm-lock.yaml"):
@@ -68,4 +72,70 @@ func hasMakeTarget(path, target string) bool {
 		}
 	}
 	return false
+}
+
+// Coverage returns a human summary of test coverage after the tests ran, or
+// "" when it can't be measured for this kind of project. output is what the
+// test command printed.
+func Coverage(dir string, p Project, output string) string {
+	switch p.Kind {
+	case "maven", "gradle":
+		for _, f := range []string{"target/site/jacoco/jacoco.csv", "build/reports/jacoco/test/jacocoTestReport.csv"} {
+			if pct, ok := jacocoLines(filepath.Join(dir, f)); ok {
+				return fmt.Sprintf("%.1f%% of lines (JaCoCo)", pct)
+			}
+		}
+	case "go":
+		re := regexp.MustCompile(`coverage: ([0-9.]+)% of statements`)
+		var sum float64
+		var n int
+		for _, m := range re.FindAllStringSubmatch(output, -1) {
+			if v, err := strconv.ParseFloat(m[1], 64); err == nil {
+				sum += v
+				n++
+			}
+		}
+		if n > 0 {
+			return fmt.Sprintf("%.1f%% of statements (average of %d packages)", sum/float64(n), n)
+		}
+	}
+	return ""
+}
+
+// jacocoLines reads a JaCoCo CSV report and returns the line coverage.
+func jacocoLines(path string) (float64, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, false
+	}
+	defer f.Close()
+	rows, err := csv.NewReader(f).ReadAll()
+	if err != nil || len(rows) < 2 {
+		return 0, false
+	}
+	missedCol, coveredCol := -1, -1
+	for i, h := range rows[0] {
+		switch h {
+		case "LINE_MISSED":
+			missedCol = i
+		case "LINE_COVERED":
+			coveredCol = i
+		}
+	}
+	if missedCol < 0 || coveredCol < 0 {
+		return 0, false
+	}
+	var missed, covered float64
+	for _, r := range rows[1:] {
+		m, err1 := strconv.ParseFloat(r[missedCol], 64)
+		c, err2 := strconv.ParseFloat(r[coveredCol], 64)
+		if err1 == nil && err2 == nil {
+			missed += m
+			covered += c
+		}
+	}
+	if missed+covered == 0 {
+		return 0, false
+	}
+	return 100 * covered / (missed + covered), true
 }

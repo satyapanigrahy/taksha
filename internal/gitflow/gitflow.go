@@ -69,18 +69,25 @@ func (f *Flow) Start(repo, base, branch, dir string) error {
 }
 
 // OpenPR pushes the current branch and opens a pull request against base.
-func (f *Flow) OpenPR(base, title, body string) error {
+// PushForPR stops at the pr gate, then pushes the current feature branch.
+// It returns the branch so the caller can open the PR.
+func (f *Flow) PushForPR(base string, details []string) (string, error) {
 	branch, err := f.R.Output("git", "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := ValidBranch(branch); err != nil && !f.R.DryRun {
-		return err
+		return "", err
 	}
-	if err := f.R.Run("git", "push", "-u", "origin", branch); err != nil {
-		return err
+	if err := f.G.Ask(gate.Request{
+		Step:    "pr",
+		Title:   "Open a pull request from " + branch + " into " + base,
+		Details: append(details, "git push -u origin "+branch, "gh pr create --base "+base, "Post Taksha's review comment on the PR"),
+		Ref:     branch + "->" + base,
+	}); err != nil {
+		return "", err
 	}
-	return f.R.Run("gh", "pr", "create", "--base", base, "--title", title, "--body", body)
+	return branch, f.R.Run("git", "push", "-u", "origin", branch)
 }
 
 // Merge squash-merges pr only after checks pass and the gate approves.
