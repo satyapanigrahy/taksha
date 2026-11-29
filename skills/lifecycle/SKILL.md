@@ -17,4 +17,6 @@ Always start by checking `tak version`. If `tak` is missing, tell the user to in
 curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
 ```
 
+Then run `tak doctor` and fix any FAIL line it reports before starting; optional cloud CLIs only matter for deploy.
+
 Use `tak status` to find where a service is. Keep the user informed in short, plain updates and name the next step after each stage.

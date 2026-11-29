@@ -14,6 +14,7 @@ import (
 
 	"github.com/satyapanigrahy/taksha"
 	"github.com/satyapanigrahy/taksha/internal/audit"
+	"github.com/satyapanigrahy/taksha/internal/doctor"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/project"
@@ -35,6 +36,7 @@ Usage:
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
+  tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
   tak status
   tak version
 
@@ -77,6 +79,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdReject(out)
 	case "test":
 		return cmdTest(out)
+	case "doctor":
+		return cmdDoctor(out)
 	case "status":
 		return cmdStatus(out)
 	case "version":
@@ -375,6 +379,18 @@ func cmdStatus(out io.Writer) error {
 	fmt.Fprintln(out, "Last gate decisions:")
 	for _, l := range lines {
 		fmt.Fprintln(out, " ", l)
+	}
+	return nil
+}
+
+func cmdDoctor(out io.Writer) error {
+	dir, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "tak doctor: checking what tak needs here.")
+	if n := doctor.Report(out, doctor.Run(doctor.System(dir))); n > 0 {
+		return fmt.Errorf("%d required check(s) failed", n)
 	}
 	return nil
 }
