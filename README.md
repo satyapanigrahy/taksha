@@ -46,8 +46,12 @@ Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or 
 ## Quick start
 
 ```bash
-# 1. Install the CLI (macOS or Linux)
+# 1. Install the CLI
+# macOS or Linux:
 curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
+# Windows (PowerShell):
+irm https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.ps1 | iex
+
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 
 # 2. Scaffold a Spring Boot 3 / Java 21 service

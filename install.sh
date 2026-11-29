@@ -10,7 +10,7 @@ version="${TAK_VERSION:-latest}"
 os="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$os" in
   linux|darwin) ;;
-  *) echo "tak: unsupported OS '$os'. On Windows, download tak_windows_amd64.zip from https://github.com/$repo/releases" >&2; exit 1 ;;
+  *) echo "tak: unsupported OS '$os'. On Windows, run in PowerShell: irm https://raw.githubusercontent.com/$repo/main/install.ps1 | iex" >&2; exit 1 ;;
 esac
 arch="$(uname -m)"
 case "$arch" in

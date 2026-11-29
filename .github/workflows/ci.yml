@@ -66,3 +66,19 @@ jobs:
           cache: false
       - run: shellcheck install.sh test/*.sh test/*/*.sh
       - run: bash test/install/install_test.sh
+
+  install-windows:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        shell: [pwsh, powershell]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the latest release with install.ps1
+        shell: ${{ matrix.shell }}
+        run: |
+          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak'
+          Get-Content -Raw .\install.ps1 | Invoke-Expression
+          $v = & (Join-Path $env:TAK_INSTALL_DIR 'tak.exe') version
+          if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
+          Write-Host "OK: $v"
