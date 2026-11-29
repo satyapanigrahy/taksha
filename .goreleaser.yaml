@@ -25,7 +25,8 @@ changelog:
 
 # Windows: `winget install taksha`. On each release GoReleaser writes the
 # manifest to the satyapanigrahy/winget-pkgs fork and opens a PR to
-# microsoft/winget-pkgs. Skipped when WINGET_GITHUB_TOKEN is not set.
+# microsoft/winget-pkgs. Skipped when WINGET_GITHUB_TOKEN is empty
+# (release.yml always sets it, empty when the secret is missing).
 winget:
   - name: Taksha
     package_identifier: SatyaPanigrahy.Taksha
@@ -43,12 +44,12 @@ winget:
     release_notes_url: "https://github.com/satyapanigrahy/taksha/releases/tag/{{ .Tag }}"
     tags: [cli, devops, deployment, gitops, approval, ai-agent]
     ids: [tak]
-    skip_upload: '{{ if envOrDefault "WINGET_GITHUB_TOKEN" "" }}false{{ else }}true{{ end }}'
+    skip_upload: '{{ if .Env.WINGET_GITHUB_TOKEN }}false{{ else }}true{{ end }}'
     repository:
       owner: satyapanigrahy
       name: winget-pkgs
       branch: "taksha-{{ .Version }}"
-      token: '{{ envOrDefault "WINGET_GITHUB_TOKEN" "" }}'
+      token: '{{ .Env.WINGET_GITHUB_TOKEN }}'
       pull_request:
         enabled: true
         base:
