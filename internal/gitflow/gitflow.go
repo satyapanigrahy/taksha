@@ -53,6 +53,7 @@ func (f *Flow) Start(repo, base, branch, dir string) error {
 	if err := f.G.Ask(gate.Request{
 		Step:  "branch",
 		Title: fmt.Sprintf("Clone %s at %s and create branch %s", repo, base, branch),
+		Ref:   repo + "@" + branch,
 		Details: []string{
 			"git clone --branch " + base + " " + repo + " " + dir,
 			"git switch -c " + branch,

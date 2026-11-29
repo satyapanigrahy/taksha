@@ -46,3 +46,60 @@ func TestNewScaffoldsAndCommits(t *testing.T) {
 		t.Fatalf("no git repo created: %v", err)
 	}
 }
+
+func chdir(t *testing.T, dir string) {
+	t.Helper()
+	old, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(old) })
+}
+
+func TestGateThenApprove(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	chdir(t, t.TempDir())
+	start := []string{"change", "start", "--repo", "https://example.com/acme/orders.git", "--base", "develop", "--branch", "feature/retry", "--dry-run"}
+
+	var out bytes.Buffer
+	err := runCLI(start, strings.NewReader(""), &out)
+	if err == nil || !strings.Contains(out.String(), "tak approve") {
+		t.Fatalf("first run should stop at the gate: %v\n%s", err, out.String())
+	}
+	if strings.Contains(out.String(), "$ git clone") {
+		t.Fatalf("nothing may run before approval:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runCLI([]string{"status"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "Waiting for approval: branch") {
+		t.Fatalf("status should show the pending gate: %v\n%s", err, out.String())
+	}
+
+	out.Reset()
+	if err := runCLI([]string{"approve"}, strings.NewReader(""), &out); err != nil {
+		t.Fatalf("approve: %v\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "$ git clone --branch develop") || !strings.Contains(out.String(), "$ git switch -c feature/retry") {
+		t.Fatalf("approve should carry out the step:\n%s", out.String())
+	}
+
+	out.Reset()
+	if err := runCLI([]string{"approve"}, strings.NewReader(""), &out); err == nil {
+		t.Fatal("a second approve must find nothing waiting")
+	}
+}
+
+func TestReject(t *testing.T) {
+	chdir(t, t.TempDir())
+	var out bytes.Buffer
+	_ = runCLI([]string{"change", "start", "--repo", "r.git", "--base", "main", "--branch", "feature/x", "--dry-run"}, strings.NewReader(""), &out)
+	out.Reset()
+	if err := runCLI([]string{"reject"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "Nothing was changed") {
+		t.Fatalf("reject: %v\n%s", err, out.String())
+	}
+}

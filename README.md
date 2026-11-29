@@ -2,7 +2,7 @@
 
 **Take a service from code to cloud, with your approval at every gate.**
 
-Taksha is an open-source agent for the full service lifecycle. It scaffolds a new service or changes an existing one, opens the pull request, loops on your review, runs the pipeline, and deploys to AWS, Azure or GCP. Before every step that matters, it stops and waits for you to type **`approve`**. Prefer another word? Set `TAKSHA_APPROVE_WORD` (for example `astu`, Sanskrit for "let it be").
+Taksha is an open-source agent for the full service lifecycle. It scaffolds a new service or changes an existing one, opens the pull request, loops on your review, runs the pipeline, and deploys to AWS, Azure or GCP. Before every step that matters, it stops and waits for you to run **`tak approve`**.
 
 It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin on top of a plain Go CLI, `tak`, so it also works on its own and in CI.
 
@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -20,6 +20,18 @@ Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak st
  3 · Deploy     pick a cloud ─▶ terraform plan + cost ─▶ [apply gate] ─▶ live URL
 ```
 
+Gated commands never act on the first run. They show what they will do and wait:
+
+```
+$ tak change merge 7
+== Gate: merge ==
+Squash-merge PR 7
+  - All required checks passed
+Nothing has changed yet. Run `tak approve` to go ahead, or `tak reject` to cancel.
+
+$ tak approve        # merges PR 7
+```
+
 | Gate | What you see before you approve |
 | --- | --- |
 | branch | repo, base branch, new branch name |
@@ -27,9 +39,9 @@ Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak st
 | merge | PR, diff summary, green checks |
 | pipeline | the generated workflow YAML |
 | apply | Terraform plan summary and monthly cost |
-| destroy | every resource to delete; you type the service name |
+| destroy | every resource to delete; `tak approve` asks you to type the service name |
 
-Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or not).
+Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or not). A waiting request expires after 30 minutes and can be approved once.
 
 ## Quick start
 
@@ -42,9 +54,11 @@ tak new orders-api --group com.example
 cd orders-api && mvn verify
 
 # 3. Change an existing service on a new branch
-tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"
+tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"   # stops at the branch gate
+tak approve                 # clones and creates the branch
 tak change pr --base main --title "Add retry to payment client"
-tak change merge 7          # checks must be green, then type: approve
+tak change merge 7          # checks must be green; stops at the merge gate
+tak approve                 # you approve, Taksha merges
 ```
 
 ### As a Claude Code plugin
@@ -61,7 +75,7 @@ Then use `/tak-new`, `/tak-change`, `/tak-pipeline`, `/tak-deploy` and `/tak-sta
 - **Plugin first, MCP server later.** All real work lives in the `tak` CLI. The plugin (now) and an MCP server (phase 4) are thin front doors to it.
 - **Go** for a single static binary, the same ecosystem as Terraform, `gh` and `kubectl`.
 - **No long-lived cloud keys.** CI uses GitHub OIDC; locally Taksha uses your own `aws`, `az` and `gcloud` logins and never stores credentials.
-- **Gates are enforced twice:** in `tak` (typed approval + audit log) and in Claude Code (the hook forces a confirmation prompt and blocks bypass commands).
+- **Approval is a command, not a prompt:** `tak approve` is a separate step only you take. In Claude Code, type `! tak approve`; if Claude runs it, the hook forces Claude Code to ask you first. The hook also blocks bypass commands.
 
 More in [docs/adr](docs/adr).
 

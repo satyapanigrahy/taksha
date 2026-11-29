@@ -31,17 +31,20 @@ Usage:
   tak change merge <pr-number>
   tak pipeline        (phase 2)
   tak deploy          (phase 3)
+  tak approve         carry out the step waiting at a gate
+  tak reject          cancel it
   tak status
   tak version
 
-Approve a gate by typing "approve" (or your own word via TAKSHA_APPROVE_WORD).
-Anything else stops the step. Destroy asks you to type the service name.
+Gated steps (branch, repo, merge, apply, destroy) never act on the first run.
+They show what they will do and wait. You decide with "tak approve" or
+"tak reject". Destroy also asks you to type the service name.
 --yes skips gates (except destroy) only when TAKSHA_ENV=dev.
 `
 
 func main() {
 	if err := runCLI(os.Args[1:], os.Stdin, os.Stdout); err != nil {
-		if errors.Is(err, gate.ErrDeclined) {
+		if errors.Is(err, gate.ErrPending) {
 			os.Exit(3)
 		}
 		fmt.Fprintln(os.Stderr, "tak:", err)
@@ -66,6 +69,10 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 	case "deploy":
 		fmt.Fprintln(out, "tak deploy arrives in phase 3: AWS ECS Fargate, Azure Container Apps or GCP Cloud Run via Terraform.")
 		return nil
+	case "approve":
+		return cmdApprove(shared, out)
+	case "reject":
+		return cmdReject(out)
 	case "status":
 		return cmdStatus(out)
 	case "version":
@@ -87,11 +94,24 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.BoolVar(&c.dryRun, "dry-run", false, "print commands without running them")
 }
 
-func (c *common) gate(in io.Reader, out io.Writer, root string) (*gate.Gate, error) {
+// approval is set only while `tak approve` re-runs the step it approved.
+var approval *gate.Pending
+
+// gate builds the gate for this invocation. Pending requests and the audit
+// log live in .taksha/ under the directory tak was started in.
+func (c *common) gate(out io.Writer, args []string) (*gate.Gate, error) {
 	if c.yes && os.Getenv("TAKSHA_ENV") != "dev" {
 		return nil, errors.New("--yes is only allowed when TAKSHA_ENV=dev")
 	}
-	return &gate.Gate{In: in, Out: out, Root: root, AutoApprove: c.yes}, nil
+	root, err := os.Getwd()
+	if err != nil {
+		return nil, err
+	}
+	g := &gate.Gate{Out: out, Root: root, Args: args, AutoApprove: c.yes}
+	if approval != nil {
+		g = g.WithApproval(approval)
+	}
+	return g, nil
 }
 
 // parse lets flags appear before or after positional arguments.
@@ -111,6 +131,7 @@ func parse(fs *flag.FlagSet, args []string) ([]string, error) {
 }
 
 func cmdNew(args []string, in io.Reader, out io.Writer) error {
+	full := append([]string{"new"}, args...)
 	fs := flag.NewFlagSet("new", flag.ContinueOnError)
 	fs.SetOutput(out)
 	var c common
@@ -129,23 +150,25 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	}
 	name := pos[0]
 	dest := filepath.Join(*dir, name)
-	files, err := scaffold.Render(taksha.Templates, "templates/"+*tmpl, dest, scaffold.Options{Name: name, Group: *group, Port: *port})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintf(out, "Created %s from the %s template (%d files).\n", dest, *tmpl, len(files))
-
-	r := &run.Runner{Dir: dest, Out: out, DryRun: c.dryRun}
 	if err := run.Need("git"); err != nil {
 		return err
 	}
-	for _, step := range [][]string{
-		{"git", "init", "-b", "main"},
-		{"git", "add", "."},
-		{"git", "commit", "-m", "Scaffold " + name + " with Taksha"},
-	} {
-		if err := r.Run(step[0], step[1:]...); err != nil {
+	r := &run.Runner{Dir: dest, Out: out, DryRun: c.dryRun}
+	// On the approved re-run of `tak new --github`, the service already exists.
+	if _, statErr := os.Stat(dest); approval == nil || statErr != nil {
+		files, err := scaffold.Render(taksha.Templates, "templates/"+*tmpl, dest, scaffold.Options{Name: name, Group: *group, Port: *port})
+		if err != nil {
 			return err
+		}
+		fmt.Fprintf(out, "Created %s from the %s template (%d files).\n", dest, *tmpl, len(files))
+		for _, step := range [][]string{
+			{"git", "init", "-b", "main"},
+			{"git", "add", "."},
+			{"git", "commit", "-m", "Scaffold " + name + " with Taksha"},
+		} {
+			if err := r.Run(step[0], step[1:]...); err != nil {
+				return err
+			}
 		}
 	}
 	if *owner == "" {
@@ -155,25 +178,27 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	if err := run.Need("gh"); err != nil {
 		return err
 	}
-	g, err := c.gate(in, out, dest)
+	g, err := c.gate(out, full)
 	if err != nil {
 		return err
 	}
-	full := *owner + "/" + name
+	repo := *owner + "/" + name
 	if err := g.Ask(gate.Request{
 		Step:    "repo",
-		Title:   "Create private GitHub repository " + full + " and push main",
-		Details: []string{"gh repo create " + full + " --private --source . --push"},
+		Title:   "Create private GitHub repository " + repo + " and push main",
+		Details: []string{"gh repo create " + repo + " --private --source . --push"},
+		Ref:     repo,
 	}); err != nil {
 		return err
 	}
-	return r.Run("gh", "repo", "create", full, "--private", "--source", ".", "--push")
+	return r.Run("gh", "repo", "create", repo, "--private", "--source", ".", "--push")
 }
 
 func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("usage: tak change start|pr|merge ...")
 	}
+	full := append([]string{"change"}, args...)
 	sub, args := args[0], args[1:]
 	fs := flag.NewFlagSet("change "+sub, flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -191,8 +216,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	root, _ := os.Getwd()
-	g, err := c.gate(in, out, root)
+	g, err := c.gate(out, full)
 	if err != nil {
 		return err
 	}
@@ -216,7 +240,6 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := run.Need("git"); err != nil {
 			return err
 		}
-		g.Root = *dir
 		if err := f.Start(*repo, *base, *branch, *dir); err != nil {
 			return err
 		}
@@ -243,6 +266,47 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	}
 }
 
+func cmdApprove(in *bufio.Reader, out io.Writer) error {
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	p, err := gate.Load(root)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Approving %s: %s\n", p.Request.Step, p.Request.Title)
+	typed := ""
+	if p.Request.Confirm != "" {
+		fmt.Fprintf(out, "This cannot be undone. Type %q to confirm: ", p.Request.Confirm)
+		line, _ := in.ReadString('\n')
+		typed = strings.TrimSpace(line)
+	}
+	p, err = gate.Approve(root, typed)
+	if err != nil {
+		return err
+	}
+	if err := os.Chdir(p.Dir); err != nil {
+		return err
+	}
+	approval = p
+	defer func() { approval = nil }()
+	return runCLI(p.Args, in, out)
+}
+
+func cmdReject(out io.Writer) error {
+	root, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	p, err := gate.Reject(root)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "Rejected %s: %s. Nothing was changed.\n", p.Request.Step, p.Request.Title)
+	return nil
+}
+
 func cmdStatus(out io.Writer) error {
 	r := &run.Runner{Out: out}
 	if b, err := r.Output("git", "rev-parse", "--abbrev-ref", "HEAD"); err == nil {
@@ -252,6 +316,9 @@ func cmdStatus(out io.Writer) error {
 	}
 	if pr, err := r.Output("gh", "pr", "view", "--json", "number,state,reviewDecision", "--jq", `"PR #\(.number): \(.state), review \(.reviewDecision)"`); err == nil && pr != "" {
 		fmt.Fprintln(out, pr)
+	}
+	if p, err := gate.Load("."); err == nil {
+		fmt.Fprintf(out, "Waiting for approval: %s: %s (run `tak approve` or `tak reject`)\n", p.Request.Step, p.Request.Title)
 	}
 	data, err := os.ReadFile(filepath.Join(audit.Dir, "log.jsonl"))
 	if err != nil {

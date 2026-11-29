@@ -1,99 +1,163 @@
 // Package gate implements Taksha's human approval gates.
 //
 // Every step that changes something outside the developer's working copy
-// (creating a branch, merging, committing a pipeline, applying or destroying
-// infrastructure) must pass a gate. A gate shows what will happen and waits
-// for the approval word ("approve" by default). Anything else is a "no".
+// (creating a branch, publishing a repo, merging, applying or destroying
+// infrastructure) passes a gate. A gated command does not act on the first
+// run: it shows what it will do, saves a pending request in
+// .taksha/pending.json and stops. The human then runs `tak approve` to carry
+// it out, or `tak reject` to drop it.
 package gate
 
 import (
-	"bufio"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
+	"path/filepath"
+	"time"
 
 	"github.com/satyapanigrahy/taksha/internal/audit"
 )
 
-// DefaultWord is what the user types to approve a gate.
-const DefaultWord = "approve"
+// ErrPending is returned when a step is waiting for `tak approve`.
+var ErrPending = errors.New("waiting for approval")
 
-// WordEnv overrides the approval word, e.g. TAKSHA_APPROVE_WORD=astu.
-const WordEnv = "TAKSHA_APPROVE_WORD"
+// ErrNoPending is returned by Approve and Reject when nothing is waiting.
+var ErrNoPending = errors.New("nothing is waiting for approval")
 
-// reflexWords are refused as approval words: people type them without reading.
-var reflexWords = map[string]bool{"y": true, "yes": true, "ok": true, "okay": true, "sure": true}
-
-// Word returns the approval word: TAKSHA_APPROVE_WORD if set and safe,
-// otherwise DefaultWord. Words shorter than 3 letters or reflex answers
-// such as "y" or "yes" fall back to the default.
-func Word() string {
-	w := strings.TrimSpace(os.Getenv(WordEnv))
-	if len(w) < 3 || reflexWords[strings.ToLower(w)] || strings.ContainsAny(w, " \t") {
-		return DefaultWord
-	}
-	return w
-}
-
-// ErrDeclined is returned when the user does not approve.
-var ErrDeclined = errors.New("not approved")
-
-// Gate asks for approval on In and prints to Out.
-type Gate struct {
-	In   io.Reader
-	Out  io.Writer
-	Root string // where the audit log is written
-	// AutoApprove skips the prompt. Only allowed for dev environments;
-	// callers must enforce that.
-	AutoApprove bool
-	reader      *bufio.Reader
-}
+// TTL is how long a pending request stays valid.
+const TTL = 30 * time.Minute
 
 // Request describes one decision.
 type Request struct {
-	Step    string   // short id, e.g. "merge", "apply"
-	Title   string   // one line shown to the user
-	Details []string // what will happen
-	Ref     string   // commit, PR number or plan hash
-	// Confirm, when set, must be typed instead of the approval word.
-	// Used for destructive steps such as destroy.
-	Confirm string
+	Step    string   `json:"step"`    // short id, e.g. "merge", "apply"
+	Title   string   `json:"title"`   // one line shown to the user
+	Details []string `json:"details"` // what will happen
+	Ref     string   `json:"ref"`     // commit, PR number or plan hash
+	// Confirm, when set, must be typed at `tak approve` (e.g. the service
+	// name before a destroy).
+	Confirm string `json:"confirm,omitempty"`
 }
 
-// Ask shows the request and returns nil only on approval.
+// Pending is a request saved for `tak approve`.
+type Pending struct {
+	ID      string    `json:"id"`
+	Request Request   `json:"request"`
+	Args    []string  `json:"args"` // tak arguments to re-run once approved
+	Dir     string    `json:"dir"`  // working directory to re-run in
+	Created time.Time `json:"created"`
+}
+
+// Gate checks approvals for one tak invocation.
+type Gate struct {
+	Out  io.Writer
+	Root string   // where .taksha/ lives (pending + audit log)
+	Args []string // this invocation's arguments, saved for re-run
+	// AutoApprove passes every gate without Confirm. Callers allow it only
+	// in dev environments.
+	AutoApprove bool
+	// approved is set by `tak approve` for the re-run it starts.
+	approved *Pending
+}
+
+// WithApproval returns a copy of g that passes the gate for p once.
+func (g *Gate) WithApproval(p *Pending) *Gate {
+	c := *g
+	c.approved = p
+	return &c
+}
+
+// Ask returns nil if the step may go ahead now. Otherwise it saves a pending
+// request, tells the user how to approve it, and returns ErrPending.
 func (g *Gate) Ask(r Request) error {
-	if g.reader == nil {
-		g.reader = bufio.NewReader(g.In)
+	if g.approved != nil && g.approved.Request.Step == r.Step && g.approved.Request.Ref == r.Ref {
+		g.approved = nil // one approval, one step
+		return nil
+	}
+	if g.AutoApprove && r.Confirm == "" {
+		fmt.Fprintf(g.Out, "Gate %s auto-approved (--yes, dev only): %s\n", r.Step, r.Title)
+		return audit.Write(g.Root, audit.Entry{Step: r.Step, Summary: r.Title, Approved: true, Ref: r.Ref, By: "auto (--yes)"})
+	}
+	p := Pending{ID: newID(), Request: r, Args: g.Args, Created: time.Now().UTC()}
+	p.Dir, _ = os.Getwd()
+	if err := save(g.Root, &p); err != nil {
+		return err
 	}
 	fmt.Fprintf(g.Out, "\n== Gate: %s ==\n%s\n", r.Step, r.Title)
 	for _, d := range r.Details {
 		fmt.Fprintf(g.Out, "  - %s\n", d)
 	}
-	want := Word()
-	if r.Confirm != "" {
-		want = r.Confirm
+	fmt.Fprintf(g.Out, "\nNothing has changed yet. Run `tak approve` to go ahead, or `tak reject` to cancel.\n")
+	return ErrPending
+}
+
+// Load returns the pending request under root, if any.
+func Load(root string) (*Pending, error) {
+	b, err := os.ReadFile(path(root))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNoPending
 	}
-	approved := false
-	if g.AutoApprove && r.Confirm == "" {
-		fmt.Fprintln(g.Out, "Auto-approved (--yes, dev only).")
-		approved = true
-	} else {
-		fmt.Fprintf(g.Out, "Type %q to approve, anything else to stop: ", want)
-		line, err := g.reader.ReadString('\n')
-		if err != nil && err != io.EOF {
-			return err
-		}
-		approved = strings.TrimSpace(line) == want
+	if err != nil {
+		return nil, err
 	}
-	if err := audit.Write(g.Root, audit.Entry{Step: r.Step, Summary: r.Title, Approved: approved, Ref: r.Ref}); err != nil {
-		fmt.Fprintf(g.Out, "warning: could not write audit log: %v\n", err)
+	var p Pending
+	if err := json.Unmarshal(b, &p); err != nil {
+		return nil, fmt.Errorf("reading pending approval: %w", err)
 	}
-	if !approved {
-		fmt.Fprintln(g.Out, "Stopped. Nothing was changed.")
-		return ErrDeclined
+	if time.Since(p.Created) > TTL {
+		_ = os.Remove(path(root))
+		return nil, fmt.Errorf("the pending %s request expired after %s; run the step again", p.Request.Step, TTL)
 	}
-	fmt.Fprintln(g.Out, "Approved.")
-	return nil
+	return &p, nil
+}
+
+// Approve takes the pending request under root, records the approval and
+// removes it, so it can be used exactly once. typed is what the user entered
+// when the request needs a confirmation.
+func Approve(root, typed string) (*Pending, error) {
+	p, err := Load(root)
+	if err != nil {
+		return nil, err
+	}
+	if p.Request.Confirm != "" && typed != p.Request.Confirm {
+		return nil, fmt.Errorf("confirmation did not match %q; nothing was changed", p.Request.Confirm)
+	}
+	if err := os.Remove(path(root)); err != nil {
+		return nil, err
+	}
+	return p, audit.Write(root, audit.Entry{Step: p.Request.Step, Summary: p.Request.Title, Approved: true, Ref: p.Request.Ref})
+}
+
+// Reject drops the pending request under root and records the decision.
+func Reject(root string) (*Pending, error) {
+	p, err := Load(root)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(path(root)); err != nil {
+		return nil, err
+	}
+	return p, audit.Write(root, audit.Entry{Step: p.Request.Step, Summary: p.Request.Title, Approved: false, Ref: p.Request.Ref})
+}
+
+func path(root string) string { return filepath.Join(root, audit.Dir, "pending.json") }
+
+func save(root string, p *Pending) error {
+	if err := os.MkdirAll(filepath.Join(root, audit.Dir), 0o755); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(p, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path(root), b, 0o600)
+}
+
+func newID() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
