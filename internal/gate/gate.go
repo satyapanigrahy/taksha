@@ -77,6 +77,16 @@ func (g *Gate) WithApproval(p *Pending) *Gate {
 	return &c
 }
 
+// ApprovedRef returns the Ref that `tak approve` approved for step in this
+// run, or "". Steps whose input is a saved artifact (a Terraform plan) use it
+// to carry out exactly what was approved instead of planning again.
+func (g *Gate) ApprovedRef(step string) string {
+	if g.approved != nil && g.approved.Request.Step == step {
+		return g.approved.Request.Ref
+	}
+	return ""
+}
+
 // Ask returns nil if the step may go ahead now. Otherwise it saves a pending
 // request, tells the user how to approve it, and returns ErrPending.
 func (g *Gate) Ask(r Request) error {

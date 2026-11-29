@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -898,4 +900,141 @@ func TestStartLetsYouPickTheAgent(t *testing.T) {
 	wantCode(t, r, 3)
 	wantOut(t, r, "Which AI coding agent should write the code?", "4) copilot  GitHub Copilot CLI (installed)",
 		"5) fake-agent (from TAKSHA_AGENT)", "--agent copilot", "Let copilot write code")
+}
+
+// ---------- deploy ----------
+
+const fakeTerraform = `#!/bin/sh
+echo "$*" >> "$FAKE_TF_LOG"
+case "$1" in
+  init) echo "Terraform has been successfully initialized!" ;;
+  plan)
+    out=""; kind=create
+    for a in "$@"; do case "$a" in -out=*) out="${a#-out=}";; -destroy) kind=destroy;; esac; done
+    echo "$kind $$ $(date +%s%N)" > "$out"; echo "Plan saved" ;;
+  show)
+    if grep -q '^destroy' "$3"; then
+      echo '{"resource_changes":[{"address":"aws_ecs_service.app","change":{"actions":["delete"]}},{"address":"aws_ecs_cluster.this","change":{"actions":["delete"]}}]}'
+    elif [ -f terraform.tfstate ]; then echo '{"resource_changes":[]}'
+    else
+      echo '{"resource_changes":[{"address":"aws_ecs_service.app","change":{"actions":["create"]}},{"address":"aws_ecs_cluster.this","change":{"actions":["create"]}}]}'
+    fi ;;
+  apply)
+    if grep -q '^destroy' "$3"; then rm -f terraform.tfstate; echo "Destroy complete!"; else echo state > terraform.tfstate; echo "Apply complete!"; fi ;;
+  output)
+    if [ -f terraform.tfstate ]; then
+      printf '{"cluster_name":{"value":"calc"},"service_name":{"value":"calc"},"region":{"value":"us-east-1"},"log_group":{"value":"/taksha/calc"},"image":{"value":"img"},"port":{"value":%s}}' "${FAKE_APP_PORT:-8080}"
+    else echo '{}'; fi ;;
+esac
+`
+
+const fakeAWS = `#!/bin/sh
+echo "$*" >> "$FAKE_AWS_LOG"
+case "$1 $2" in
+  "sts get-caller-identity") [ -n "$FAKE_AWS_SIGNED_OUT" ] && exit 255; echo 123456789012 ;;
+  "ecs list-tasks") echo arn:aws:ecs:us-east-1:123456789012:task/calc/abc ;;
+  "ecs describe-tasks") echo eni-0abc ;;
+  "ec2 describe-network-interfaces") echo 127.0.0.1 ;;
+esac
+`
+
+// cloud adds fake terraform and aws CLIs and an app answering on a local port.
+func (e *env) cloud() (port string) {
+	e.t.Helper()
+	bin := filepath.Join(e.root, "bin")
+	must(e.t, os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o755))
+	must(e.t, os.WriteFile(filepath.Join(bin, "aws"), []byte(fakeAWS), 0o755))
+	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	e.t.Cleanup(app.Close)
+	port = app.URL[strings.LastIndex(app.URL, ":")+1:]
+	e.vars = append(e.vars, "FAKE_TF_LOG="+filepath.Join(e.root, "tf.log"), "FAKE_AWS_LOG="+filepath.Join(e.root, "aws.log"),
+		"FAKE_APP_PORT="+port, "TAKSHA_DEPLOY_WAIT=2")
+	return port
+}
+
+func (e *env) log(name string) string {
+	b, _ := os.ReadFile(filepath.Join(e.root, name))
+	return string(b)
+}
+
+func TestDeployStopsAtApplyGateThenAppliesTheApprovedPlan(t *testing.T) {
+	e := newEnv(t)
+	port := e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "deploy", "--image", "ghcr.io/acme/calc:latest", "--port", port)
+	wantCode(t, r, 3)
+	wantOut(t, r, "Wrote Terraform to deploy/aws/", "== Gate: apply ==", "Deploy calc to AWS (us-east-1): 2 to add",
+		"AWS account 123456789012", "about $13 a month", "+ aws_ecs_service.app", "tak destroy")
+	if strings.Contains(e.log("tf.log"), "apply") {
+		t.Fatal("nothing may be applied before approval")
+	}
+	if !exists(e, "calc/deploy/aws/main.tf") || !exists(e, "calc/deploy/aws/.gitignore") {
+		t.Fatal("Terraform was not written")
+	}
+	r = e.tak("calc", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Applying the plan you approved", "Deployed calc", "Live: http://127.0.0.1:"+port+"/ answered 200")
+	tf := e.log("tf.log")
+	if strings.Count("\n"+tf, "\nplan ") != 1 || strings.Count("\n"+tf, "\napply ") != 1 {
+		t.Fatalf("must apply exactly the approved plan, without planning again:\n%s", tf)
+	}
+	if !strings.Contains(tf, "-var service=calc") || !strings.Contains(tf, "-var image=ghcr.io/acme/calc:latest") {
+		t.Fatalf("vars not passed:\n%s", tf)
+	}
+	// A second deploy with nothing to change goes straight to the live check.
+	r = e.tak("calc", "deploy", "--image", "ghcr.io/acme/calc:latest", "--port", port)
+	wantCode(t, r, 0)
+	wantOut(t, r, "Nothing to change", "Live:")
+}
+
+func TestDeployNeedsSignedInAWS(t *testing.T) {
+	e := newEnv(t)
+	e.cloud()
+	e.vars = append(e.vars, "FAKE_AWS_SIGNED_OUT=1")
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "deploy", "--image", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "not signed in", "aws configure")
+	if exists(e, "calc/deploy") {
+		t.Fatal("nothing may be written when AWS is not ready")
+	}
+}
+
+func TestDeployWithoutGitHubRemoteAsksForImage(t *testing.T) {
+	e := newEnv(t)
+	e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "deploy")
+	wantCode(t, r, 1)
+	wantOut(t, r, "pass --image")
+}
+
+func TestDestroyNeedsTheServiceNameTyped(t *testing.T) {
+	e := newEnv(t)
+	port := e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	wantOut(t, e.tak("calc", "destroy"), "Nothing deployed")
+	wantCode(t, e.tak("calc", "deploy", "--image", "img", "--port", port), 3)
+	wantCode(t, e.tak("calc", "approve"), 0)
+
+	r := e.tak("calc", "destroy")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: destroy ==", "Destroy calc on AWS (us-east-1): 2 resource(s)", "- aws_ecs_cluster.this")
+	r = e.takIn("calc", "oops\n", "approve")
+	wantCode(t, r, 1)
+	if !exists(e, "calc/deploy/aws/terraform.tfstate") {
+		t.Fatal("a wrong name must not destroy anything")
+	}
+	r = e.takIn("calc", "calc\n", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Destroyed calc")
+	if exists(e, "calc/deploy/aws/terraform.tfstate") {
+		t.Fatal("state should be gone")
+	}
 }

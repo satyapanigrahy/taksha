@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 1 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Pipelines arrive in phase 2 and multi-cloud deploy in phase 3. See the [roadmap](#roadmap).
+Working today: `tak new`, `tak change start | pr | merge`, `tak deploy` and `tak destroy` (AWS), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Azure and GCP deploy are next. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -85,7 +85,15 @@ tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Ma
 tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate
 tak approve                 # you approve, Taksha merges
+
+# 5. Deploy to AWS (ECS Fargate, default VPC, no load balancer or NAT: about $13 a month)
+aws configure               # once; tak doctor checks terraform and the AWS sign-in
+tak deploy --budget-email you@example.com   # terraform plan; stops at the apply gate with the plan and the cost
+tak approve                 # applies exactly that plan, then checks the service answers on its public IP
+tak destroy                 # stops at the destroy gate; tak approve asks you to type the service name
 ```
+
+The Terraform goes to `deploy/aws/` in your repo the first time, so you can review and commit it like any code; Taksha keeps your edits. State stays local and git-ignored.
 
 Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 

@@ -50,7 +50,9 @@ Usage:
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
   tak pipeline        (phase 2)
-  tak deploy          (phase 3)
+  tak deploy [--cloud aws] [--name <service>] [--image <image>] [--region us-east-1] [--budget-email <you@x>]
+                      Terraform plan, then the apply gate (plan summary and monthly cost), then a live check
+  tak destroy [--cloud aws]   remove it all, after the destroy gate (type the service name)
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
@@ -99,8 +101,9 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "tak pipeline arrives in phase 2: generate GitHub Actions for new services, run and report for existing ones.")
 		return nil
 	case "deploy":
-		fmt.Fprintln(out, "tak deploy arrives in phase 3: AWS ECS Fargate, Azure Container Apps or GCP Cloud Run via Terraform.")
-		return nil
+		return cmdDeploy(args[1:], out)
+	case "destroy":
+		return cmdDestroy(args[1:], out)
 	case "approve":
 		return cmdApprove(shared, out)
 	case "reject":
