@@ -38,10 +38,16 @@ if printf '%s' "$c" | grep -Eq '(^|[;&| ])terraform (apply|destroy)'; then
   block "terraform apply/destroy must pass the apply gate: tak deploy."
 fi
 
+# The guided `tak` answers gates inline only on a real terminal, for a person.
+# An agent must not fake a terminal around tak to answer them itself.
+if printf '%s' "$c" | grep -Eq '(^|[;&| ])(script|expect|unbuffer|socat|ptyexec|winpty)( [^;&|]*)? [^;&|]*\btak\b'; then
+  block "running tak inside a fake terminal would let the agent answer its own gates. Run the gated tak command plainly; the human approves with tak approve."
+fi
+
 # `tak approve` carries out a gated step. Claude Code must always ask the
 # human first, even in auto-accept mode. Humans can also run it themselves.
 if printf '%s' "$c" | grep -Eq '(^|[;&| ])tak approve'; then
-  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Taksha gate: tak approve carries out the step waiting at a gate (branch, repo, merge or deploy). Allow it only if you asked to approve this step."}}'
+  printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Taksha gate: tak approve carries out the step waiting at a gate (branch, repo, pr, merge or deploy). Allow it only if you asked to approve this step."}}'
   exit 0
 fi
 

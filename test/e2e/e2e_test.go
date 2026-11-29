@@ -246,40 +246,72 @@ func TestNewRejectsBadInput(t *testing.T) {
 	wantOut(t, r, "already exists")
 }
 
-func TestNewGithubStopsAtRepoGateThenPublishes(t *testing.T) {
+func TestNewGithubAsksForRepoThenPRThenReviews(t *testing.T) {
 	e := newEnv(t)
-	r := e.tak("", "new", "orders-api", "--github", "acme")
+	args := []string{"new", "orders-api", "--github", "acme", "--skip-tests"}
+
+	// 1. Repo gate: nothing on GitHub yet.
+	r := e.tak("", args...)
 	wantCode(t, r, 3)
-	wantOut(t, r, "== Gate: repo ==", "acme/orders-api", "tak approve")
+	wantOut(t, r, "== Gate: repo ==", "Create a new private GitHub repository named acme/orders-api", "tak approve")
 	if strings.Contains(e.ghCalls(), "repo create") {
 		t.Fatal("repo must not be created before approval")
 	}
+
+	// 2. Approve: repo created, then it stops again at the PR gate.
 	r = e.tak("", "approve")
-	wantCode(t, r, 0)
-	wantOut(t, r, "Using the existing service")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Created github.com/acme/orders-api", "Your initial code is ready on feature/scaffold-orders-api", "== Gate: pr ==")
 	calls := e.ghCalls()
 	if !strings.Contains(calls, "repo create acme/orders-api --private --source . --remote origin") {
 		t.Fatalf("gh repo create not called as expected: %s", calls)
 	}
-	if !strings.Contains(calls, "pr create --base main --head feature/scaffold-orders-api") {
-		t.Fatalf("the code must reach main through a PR: %s", calls)
+	if strings.Contains(calls, "pr create") {
+		t.Fatal("no PR before the pr gate is approved")
 	}
 	remote := e.ghLog + ".remote.git"
 	out, err := exec.Command("git", "--git-dir", remote, "ls-tree", "-r", "--name-only", "main").CombinedOutput()
 	if err != nil || strings.TrimSpace(string(out)) != "" {
-		t.Fatalf("remote main must be empty before the PR merges: %v %s", err, out)
+		t.Fatalf("remote main must stay empty: %v %s", err, out)
 	}
-	out, err = exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "feature/scaffold-orders-api").CombinedOutput()
-	if err != nil {
-		t.Fatalf("feature branch not pushed: %s", out)
+
+	// 3. Approve again: branch pushed, PR opened, review comment posted. No merge.
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Posted Taksha's review", "tak change merge")
+	calls = e.ghCalls()
+	if strings.Count(calls, "repo create") != 1 {
+		t.Fatalf("repo must be created exactly once: %s", calls)
+	}
+	for _, want := range []string{"pr create --base main --head feature/scaffold-orders-api", "pr comment https://github.com/acme/orders/pull/1 --body ### Taksha review"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("missing gh call %q:\n%s", want, calls)
+		}
+	}
+	if strings.Contains(calls, "pr merge") {
+		t.Fatal("merging must stay a separate, manual step")
+	}
+	if _, err := exec.Command("git", "--git-dir", remote, "rev-parse", "--verify", "feature/scaffold-orders-api").CombinedOutput(); err != nil {
+		t.Fatal("feature branch not pushed")
+	}
+}
+
+func TestNewGithubRejectAtPRGate(t *testing.T) {
+	e := newEnv(t)
+	wantCode(t, e.tak("", "new", "orders-api", "--github", "acme", "--skip-tests"), 3)
+	wantCode(t, e.tak("", "approve"), 3)
+	r := e.tak("", "reject")
+	wantCode(t, r, 0)
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatal("reject at the pr gate must not open a PR")
 	}
 }
 
 func TestNewGithubAfterPlainNew(t *testing.T) {
 	e := newEnv(t)
 	wantCode(t, e.tak("", "new", "orders-api"), 0)
-	wantCode(t, e.tak("", "new", "orders-api", "--github", "acme"), 3)
-	wantCode(t, e.tak("", "approve"), 0)
+	wantCode(t, e.tak("", "new", "orders-api", "--github", "acme", "--skip-tests"), 3)
+	wantCode(t, e.tak("", "approve"), 3)
 	if !strings.Contains(e.ghCalls(), "repo create acme/orders-api") {
 		t.Fatalf("publishing an existing service should work: %s", e.ghCalls())
 	}
@@ -387,12 +419,22 @@ func TestOpenPRPushesFeatureBranch(t *testing.T) {
 	e.git("orders", "commit", "-q", "-m", "greeting")
 
 	r := e.tak("orders", "change", "pr", "--base", "main", "--title", "Friendlier greeting")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: pr ==", "Open a pull request from feature/greeting into main")
+	if strings.Contains(e.git("remotes/orders.git", "branch"), "feature/greeting") {
+		t.Fatal("nothing may be pushed before the pr gate is approved")
+	}
+	r = e.tak("orders", "approve")
 	wantCode(t, r, 0)
 	if !strings.Contains(e.git("remotes/orders.git", "branch"), "feature/greeting") {
 		t.Fatal("feature branch not pushed to the remote")
 	}
-	if !strings.Contains(e.ghCalls(), "pr create --base main --title Friendlier greeting") {
-		t.Fatalf("gh pr create not called: %s", e.ghCalls())
+	calls := e.ghCalls()
+	if !strings.Contains(calls, "pr create --base main --head feature/greeting --title Friendlier greeting") {
+		t.Fatalf("gh pr create not called: %s", calls)
+	}
+	if !strings.Contains(calls, "pr comment") || !strings.Contains(calls, "hello.txt") && !strings.Contains(calls, "1 file changed") {
+		t.Fatalf("review comment not posted: %s", calls)
 	}
 }
 
@@ -487,7 +529,7 @@ func TestTakTestDetectsAndRunsGoTests(t *testing.T) {
 	r := e.tak("calc", "test")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Detected a go project", "Tests passed")
-	wantOut(t, e.tak("calc", "status"), "Project: go (tests: go test ./...)")
+	wantOut(t, e.tak("calc", "status"), "Project: go (tests: go test -cover ./...)")
 }
 
 func TestTakTestUnknownProject(t *testing.T) {
@@ -515,8 +557,8 @@ func TestPRRefusedWhenTestsFail(t *testing.T) {
 	}
 
 	r = e.tak("calc", "change", "pr", "--base", "main", "--title", "Broken", "--skip-tests")
-	wantCode(t, r, 0)
-	wantOut(t, r, "Skipping tests")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Skipping tests", "Tests: skipped")
 }
 
 func TestPRRunsTestsThenOpens(t *testing.T) {
@@ -526,10 +568,12 @@ func TestPRRunsTestsThenOpens(t *testing.T) {
 	e.git("calc", "add", ".")
 	e.git("calc", "commit", "-q", "-m", "notes")
 	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Notes")
-	wantCode(t, r, 0)
-	wantOut(t, r, "Tests passed")
-	if !strings.Contains(e.ghCalls(), "pr create --base main --title Notes") {
-		t.Fatalf("PR not opened: %s", e.ghCalls())
+	wantCode(t, r, 3)
+	wantOut(t, r, "Tests passed. Coverage:", "Tests: passed (go test -cover ./...)", "Coverage: ")
+	wantCode(t, e.tak("calc", "approve"), 0)
+	calls := e.ghCalls()
+	if !strings.Contains(calls, "pr create --base main --head feature/ok --title Notes") || !strings.Contains(calls, "Coverage:") {
+		t.Fatalf("PR or review with coverage missing: %s", calls)
 	}
 }
 
@@ -558,7 +602,11 @@ func TestDoctorExplainsWhatIsMissing(t *testing.T) {
 // takIn runs tak with the given text on stdin, as if a person typed it.
 func (e *env) takIn(dir, input string, args ...string) result {
 	e.t.Helper()
-	cmd := exec.Command(takBin, args...)
+	name := takBin
+	if len(args) > 0 && args[0] == "script" {
+		name, args = "script", args[1:]
+	}
+	cmd := exec.Command(name, args...)
 	cmd.Dir = filepath.Join(e.root, dir)
 	cmd.Env = e.vars
 	cmd.Stdin = strings.NewReader(input)
@@ -635,5 +683,33 @@ func TestNewRefusesMainAsFeatureBranch(t *testing.T) {
 	wantOut(t, r, "protected branch")
 	if exists(e, "orders-api") {
 		t.Fatal("nothing may be created")
+	}
+}
+
+// TestStartInTerminalAsksAtEachGate runs tak under a real pseudo-terminal
+// (via util-linux `script`), so gates ask yes/no inline instead of waiting
+// for `tak approve`.
+func TestStartInTerminalAsksAtEachGate(t *testing.T) {
+	e := newEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+	repo := e.remote("orders")
+	// existing, repo, base, description, ticket, branch, go ahead, approve the branch gate
+	input := "2\n" + repo + "\n\nAdd retry\n\n\ny\ny\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "== Gate: branch ==", "Approve this step? (y/n)")
+	if got := e.git("orders", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/add-retry" {
+		t.Fatalf("branch = %q\n%s", got, r.out)
+	}
+	if exists(e, ".taksha/pending.json") {
+		t.Fatal("a terminal approval must not leave a pending request")
+	}
+	log, _ := os.ReadFile(filepath.Join(e.root, ".taksha", "log.jsonl"))
+	if !strings.Contains(string(log), "(terminal)") {
+		t.Fatalf("terminal approval not audited: %s", log)
 	}
 }

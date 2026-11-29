@@ -28,6 +28,9 @@ var ErrPending = errors.New("waiting for approval")
 // ErrNoPending is returned by Approve and Reject when nothing is waiting.
 var ErrNoPending = errors.New("nothing is waiting for approval")
 
+// ErrDeclined means a person answered "no" at a gate in the terminal.
+var ErrDeclined = errors.New("stopped at the gate; nothing was changed")
+
 // TTL is how long a pending request stays valid.
 const TTL = 30 * time.Minute
 
@@ -59,6 +62,10 @@ type Gate struct {
 	// AutoApprove passes every gate without Confirm. Callers allow it only
 	// in dev environments.
 	AutoApprove bool
+	// Prompt, when set, asks the person at the terminal instead of saving a
+	// pending request. tak sets it only when stdin is a real terminal, so a
+	// script or an AI agent can never answer it. It returns true for yes.
+	Prompt func(Request) (bool, error)
 	// approved is set by `tak approve` for the re-run it starts.
 	approved *Pending
 }
@@ -80,6 +87,23 @@ func (g *Gate) Ask(r Request) error {
 	if g.AutoApprove && r.Confirm == "" {
 		fmt.Fprintf(g.Out, "Gate %s auto-approved (--yes, dev only): %s\n", r.Step, r.Title)
 		return audit.Write(g.Root, audit.Entry{Step: r.Step, Summary: r.Title, Approved: true, Ref: r.Ref, By: "auto (--yes)"})
+	}
+	if g.Prompt != nil {
+		fmt.Fprintf(g.Out, "\n== Gate: %s ==\n%s\n", r.Step, r.Title)
+		for _, d := range r.Details {
+			fmt.Fprintf(g.Out, "  - %s\n", d)
+		}
+		yes, err := g.Prompt(r)
+		if err != nil {
+			return err
+		}
+		if err := audit.Write(g.Root, audit.Entry{Step: r.Step, Summary: r.Title, Approved: yes, Ref: r.Ref, By: audit.User() + " (terminal)"}); err != nil {
+			return err
+		}
+		if !yes {
+			return ErrDeclined
+		}
+		return nil
 	}
 	p := Pending{ID: newID(), Request: r, Args: g.Args, Created: time.Now().UTC()}
 	p.Dir, _ = os.Getwd()

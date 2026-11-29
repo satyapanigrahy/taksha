@@ -4,11 +4,13 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/project"
+	"github.com/satyapanigrahy/taksha/internal/review"
 	"github.com/satyapanigrahy/taksha/internal/run"
 	"github.com/satyapanigrahy/taksha/internal/scaffold"
 )
@@ -40,7 +43,7 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 
 Usage:
   tak                 (or tak start) asks: new or existing service? Then shows the plan
-  tak new <name> [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>]
+  tak new <name> [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
@@ -53,9 +56,10 @@ Usage:
   tak status
   tak version
 
-Gated steps (branch, repo, merge, apply, destroy) never act on the first run.
+Gated steps (branch, repo, pr, merge, apply, destroy) never act on the first run.
 They show what they will do and wait. You decide with "tak approve" or
-"tak reject". Destroy also asks you to type the service name.
+"tak reject" (in the guided tak on your own terminal, just answer y or n).
+Destroy also asks you to type the service name.
 --yes skips gates (except destroy) only when TAKSHA_ENV=dev.
 `
 
@@ -63,6 +67,10 @@ func main() {
 	if err := runCLI(os.Args[1:], os.Stdin, os.Stdout); err != nil {
 		if errors.Is(err, gate.ErrPending) {
 			os.Exit(3)
+		}
+		if errors.Is(err, gate.ErrDeclined) {
+			fmt.Println("Stopped at your request. Nothing more was changed.")
+			return
 		}
 		fmt.Fprintln(os.Stderr, "tak:", err)
 		os.Exit(1)
@@ -123,6 +131,10 @@ func (c *common) register(fs *flag.FlagSet) {
 // approval is set only while `tak approve` re-runs the step it approved.
 var approval *gate.Pending
 
+// terminalPrompt is set by the guided start when a person is typing at a real
+// terminal; gates then ask yes/no inline instead of waiting for `tak approve`.
+var terminalPrompt func(gate.Request) (bool, error)
+
 // gate builds the gate for this invocation. Pending requests and the audit
 // log live in .taksha/ under the directory tak was started in.
 func (c *common) gate(out io.Writer, args []string) (*gate.Gate, error) {
@@ -134,6 +146,7 @@ func (c *common) gate(out io.Writer, args []string) (*gate.Gate, error) {
 		return nil, err
 	}
 	g := &gate.Gate{Out: out, Root: root, Args: args, AutoApprove: c.yes}
+	g.Prompt = terminalPrompt
 	if approval != nil {
 		g = g.WithApproval(approval)
 	}
@@ -168,6 +181,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	owner := fs.String("github", "", "GitHub owner to create the repository under (optional)")
 	tmpl := fs.String("template", "spring-boot", "service template")
 	featBranch := fs.String("branch", "", "feature branch for the first code (default feature/scaffold-<name>)")
+	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -235,32 +249,142 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	repo := *owner + "/" + name
+
+	// 1. Repository: created once. A re-run after `tak approve` finds origin and skips this.
+	if _, err := r.Output("git", "remote", "get-url", "origin"); err != nil || c.dryRun {
+		if err := g.Ask(gate.Request{
+			Step:  "repo",
+			Title: "Create a new private GitHub repository named " + repo,
+			Details: []string{
+				"gh repo create " + repo + " --private --source . --remote origin",
+				"git push origin main   (only the empty first commit, as the PR base)",
+				"Your code stays on " + branch + " until you approve the PR step",
+			},
+			Ref: repo,
+		}); err != nil {
+			return err
+		}
+		for _, step := range [][]string{
+			{"gh", "repo", "create", repo, "--private", "--source", ".", "--remote", "origin"},
+			{"git", "push", "origin", "main"},
+		} {
+			if err := r.Run(step[0], step[1:]...); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(out, "Created github.com/%s.\n", repo)
+	}
+
+	// 2. Build and test locally on the feature branch.
+	tr := testResult{Skipped: *skipTests}
+	if *skipTests {
+		fmt.Fprintln(out, "Skipping tests (--skip-tests).")
+	} else if tr, err = runTests(dest, out, c.dryRun); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "\nYour initial code is ready on %s%s.\n", branch, tr.summary())
+
+	// 3. PR into main, then Taksha's review comment. Merging stays a separate, manual step.
 	title := "Scaffold " + name + " with Taksha"
 	if err := g.Ask(gate.Request{
-		Step:  "repo",
-		Title: "Create private GitHub repository " + repo + " and open a PR from " + branch + " into main",
-		Details: []string{
-			"gh repo create " + repo + " --private --source . --remote origin",
-			"git push origin main   (only the empty first commit, as the PR base)",
-			"git push -u origin " + branch,
-			"gh pr create --base main --head " + branch,
-		},
-		Ref: repo,
+		Step:    "pr",
+		Title:   "Open a pull request from " + branch + " into main on " + repo,
+		Details: append(tr.details(), "git push -u origin "+branch, "gh pr create --base main --head "+branch, "Post Taksha's review comment on the PR"),
+		Ref:     repo + ":" + branch,
 	}); err != nil {
 		return err
 	}
-	for _, step := range [][]string{
-		{"gh", "repo", "create", repo, "--private", "--source", ".", "--remote", "origin"},
-		{"git", "push", "origin", "main"},
-		{"git", "push", "-u", "origin", branch},
-		{"gh", "pr", "create", "--base", "main", "--head", branch, "--title", title, "--body", "First code for " + name + ", opened by Taksha. Review it, then merge with `tak change merge <number>`."},
-	} {
-		if err := r.Run(step[0], step[1:]...); err != nil {
-			return err
+	if err := r.Run("git", "push", "-u", "origin", branch); err != nil {
+		return err
+	}
+	url, err := createPR(r, out, "main", branch, title, "First code for "+name+", opened by Taksha.")
+	if err != nil {
+		return err
+	}
+	postReview(r, out, dest, url, branch, "main", tr)
+	fmt.Fprintf(out, "Next: review the PR, then run `tak change merge <number>` in %s.\n", dest)
+	return nil
+}
+
+// testResult is what runTests learned, for the PR gate and the review comment.
+type testResult struct {
+	Cmd      string // "" if no tests ran
+	Coverage string
+	Skipped  bool
+}
+
+func (t testResult) summary() string {
+	switch {
+	case t.Skipped:
+		return " (tests skipped)"
+	case t.Cmd == "":
+		return " (no tests found to run)"
+	case t.Coverage != "":
+		return ", tested locally: all tests passed, coverage " + t.Coverage
+	default:
+		return ", tested locally: all tests passed"
+	}
+}
+
+func (t testResult) details() []string {
+	switch {
+	case t.Skipped:
+		return []string{"Tests: skipped (--skip-tests)"}
+	case t.Cmd == "":
+		return []string{"Tests: none found to run"}
+	}
+	d := []string{"Tests: passed (" + t.Cmd + ")"}
+	if t.Coverage != "" {
+		d = append(d, "Coverage: "+t.Coverage)
+	}
+	return d
+}
+
+// createPR opens the PR and returns its URL.
+func createPR(r *run.Runner, out io.Writer, base, head, title, body string) (string, error) {
+	fmt.Fprintf(out, "$ gh pr create --base %s --head %s --title %q\n", base, head, title)
+	if r.DryRun {
+		return "", nil
+	}
+	url, err := r.Output("gh", "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body)
+	if err != nil {
+		return "", err
+	}
+	fmt.Fprintln(out, "Opened", url)
+	return url, nil
+}
+
+// postReview adds Taksha's review comment to the PR. A failure here is
+// reported but does not undo the PR.
+func postReview(r *run.Runner, out io.Writer, dir, url, branch, base string, tr testResult) {
+	if r.DryRun || url == "" {
+		return
+	}
+	g := &run.Runner{Dir: dir, Out: out}
+	ref := "origin/" + base
+	if _, err := g.Output("git", "rev-parse", "--verify", ref); err != nil {
+		ref = base
+	}
+	names, _ := g.Output("git", "diff", "--name-only", ref+"...HEAD")
+	stat, _ := g.Output("git", "diff", "--shortstat", ref+"...HEAD")
+	var files []string
+	for _, f := range strings.Split(names, "\n") {
+		if f != "" {
+			files = append(files, f)
 		}
 	}
-	fmt.Fprintf(out, "Published %s. Review the PR, then run `tak change merge <number>` from %s.\n", repo, dest)
-	return nil
+	root := dir
+	if top, err := g.Output("git", "rev-parse", "--show-toplevel"); err == nil {
+		root = top
+	}
+	body := review.Comment(review.Input{Dir: root, Branch: branch, Base: base, Files: files, Stat: strings.TrimSpace(stat),
+		Tests: tr.Cmd, Skipped: tr.Skipped, Coverage: tr.Coverage})
+	fmt.Fprintf(out, "$ gh pr comment %s (Taksha review)\n", url)
+	if _, err := r.Output("gh", "pr", "comment", url, "--body", body); err != nil {
+		fmt.Fprintln(out, "Could not post the review comment:", err)
+		return
+	}
+	fmt.Fprintln(out, "Posted Taksha's review on the PR. A person still reviews and approves it.")
 }
 
 func cmdChange(args []string, in io.Reader, out io.Writer) error {
@@ -322,12 +446,22 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := run.Need("git", "gh"); err != nil {
 			return err
 		}
+		tr := testResult{Skipped: *skipTests}
 		if *skipTests {
 			fmt.Fprintln(out, "Skipping tests (--skip-tests). Say so in the PR description.")
-		} else if err := runTests(out, c.dryRun); err != nil {
+		} else if tr, err = runTests(".", out, c.dryRun); err != nil {
 			return err
 		}
-		return f.OpenPR(*base, *title, *body)
+		branch, err := f.PushForPR(*base, tr.details())
+		if err != nil {
+			return err
+		}
+		url, err := createPR(f.R, out, *base, branch, *title, *body)
+		if err != nil {
+			return err
+		}
+		postReview(f.R, out, ".", url, branch, *base, tr)
+		return nil
 	case "merge":
 		if len(pos) != 1 {
 			return errors.New("usage: tak change merge <pr-number>")
@@ -384,29 +518,43 @@ func cmdReject(out io.Writer) error {
 
 // runTests builds and tests the repo in the current directory. An unknown
 // build setup is reported, not treated as a failure.
-func runTests(out io.Writer, dryRun bool) error {
-	p, ok := project.Detect(".")
+func runTests(dir string, out io.Writer, dryRun bool) (testResult, error) {
+	p, ok := project.Detect(dir)
 	if !ok {
 		fmt.Fprintln(out, "No known build tool found here, so no tests were run.")
-		return nil
+		return testResult{}, nil
 	}
-	fmt.Fprintf(out, "Detected a %s project. Running its tests:\n", p.Kind)
+	cmdline := strings.Join(p.Test, " ")
+	fmt.Fprintf(out, "Detected a %s project. Running its tests:\n$ %s\n", p.Kind, cmdline)
 	if err := run.Need(p.Test[0]); err != nil && !strings.HasPrefix(p.Test[0], "./") {
-		return fmt.Errorf("%w; install it, or use --skip-tests", err)
+		return testResult{}, fmt.Errorf("%w; install it, or use --skip-tests", err)
 	}
-	r := &run.Runner{Out: out, DryRun: dryRun}
-	if err := r.Run(p.Test[0], p.Test[1:]...); err != nil {
-		return fmt.Errorf("tests failed (%s); fix them before opening a PR", strings.Join(p.Test, " "))
+	if dryRun {
+		return testResult{Cmd: cmdline}, nil
 	}
-	fmt.Fprintln(out, "Tests passed.")
-	return nil
+	var buf bytes.Buffer
+	cmd := exec.Command(p.Test[0], p.Test[1:]...)
+	cmd.Dir = dir
+	w := io.MultiWriter(out, &buf)
+	cmd.Stdout, cmd.Stderr = w, w
+	if err := cmd.Run(); err != nil {
+		return testResult{}, fmt.Errorf("tests failed (%s); fix them before opening a PR", cmdline)
+	}
+	tr := testResult{Cmd: cmdline, Coverage: project.Coverage(dir, p, buf.String())}
+	if tr.Coverage != "" {
+		fmt.Fprintln(out, "Tests passed. Coverage:", tr.Coverage)
+	} else {
+		fmt.Fprintln(out, "Tests passed.")
+	}
+	return tr, nil
 }
 
 func cmdTest(out io.Writer) error {
 	if _, ok := project.Detect("."); !ok {
 		return errors.New("no known build tool found here (looked for Maven, Gradle, Go, npm/yarn/pnpm, Python, Rust and a Makefile test target)")
 	}
-	return runTests(out, false)
+	_, err := runTests(".", out, false)
+	return err
 }
 
 func cmdStatus(out io.Writer) error {
