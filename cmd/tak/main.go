@@ -49,7 +49,8 @@ Usage:
   tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"] [--agent <name>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
-  tak pipeline        (phase 2)
+  tak pipeline [--base main] [--only ci,security,release] [--force]   add CI, security scan and image release workflows
+  tak pipeline status [--branch <name>]   latest workflow runs, with the log of any failure
   tak deploy [--cloud aws] [--name <service>] [--image <image>] [--region us-east-1] [--budget-email <you@x>]
                       Terraform plan, then the apply gate (plan summary and monthly cost), then a live check
   tak destroy [--cloud aws]   remove it all, after the destroy gate (type the service name)
@@ -98,8 +99,7 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 	case "change":
 		return cmdChange(args[1:], shared, out)
 	case "pipeline":
-		fmt.Fprintln(out, "tak pipeline arrives in phase 2: generate GitHub Actions for new services, run and report for existing ones.")
-		return nil
+		return cmdPipeline(args[1:], out)
 	case "deploy":
 		return cmdDeploy(args[1:], out)
 	case "destroy":

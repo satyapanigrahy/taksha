@@ -64,6 +64,8 @@ case "$1 $2" in
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
+  "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
+  "run view")  printf 'build\tTests run: 3, Failures: 1, Errors: 0\nbuild\t--- FAIL: TestAdd\n' ;;
 esac
 exit 0
 `
@@ -1132,5 +1134,84 @@ func TestDestroyNeedsTheServiceNameTyped(t *testing.T) {
 	wantOut(t, r, "Destroyed calc")
 	if exists(e, "calc/deploy/aws/terraform.tfstate") {
 		t.Fatal("state should be gone")
+	}
+}
+
+// ---------- pipeline ----------
+
+func TestPipelineOnMainMovesToFeatureBranchAfterGate(t *testing.T) {
+	e := newEnv(t)
+	files := map[string]string{"Dockerfile": "FROM scratch\n", ".gitignore": ".taksha/\n"}
+	for k, v := range goService {
+		files[k] = v
+	}
+	repo := e.remoteWith("calc", files)
+	e.git("", "clone", "-q", repo, "calc")
+	r := e.tak("calc", "pipeline")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Detected a go project", "add   .github/workflows/taksha-ci.yml", "add   .github/workflows/taksha-release.yml",
+		"== Gate: pipeline ==", "git switch -c feature/taksha-pipeline")
+	if exists(e, "calc/.github/workflows/taksha-ci.yml") {
+		t.Fatal("nothing may be written before approval")
+	}
+	r = e.tak("calc", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the pipeline on feature/taksha-pipeline", "tak change pr --base main")
+	if got := e.git("calc", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/taksha-pipeline" {
+		t.Fatalf("branch = %q", got)
+	}
+	if files := e.git("calc", "ls-tree", "-r", "--name-only", "main"); strings.Contains(files, "taksha-") {
+		t.Fatalf("main must not get the workflows: %s", files)
+	}
+	committed := e.git("calc", "show", "--name-only", "--format=", "HEAD")
+	for _, f := range []string{"taksha-ci.yml", "taksha-security.yml", "taksha-release.yml"} {
+		if !strings.Contains(committed, f) {
+			t.Fatalf("%s not committed: %s", f, committed)
+		}
+	}
+	if strings.Contains(committed, ".taksha") {
+		t.Fatalf("approval files must never be committed: %s", committed)
+	}
+	// Running again finds nothing to add.
+	wantOut(t, e.tak("calc", "pipeline"), "Nothing to add")
+}
+
+func TestPipelineSkipsWhatTheRepoAlreadyHas(t *testing.T) {
+	e := newEnv(t)
+	files := map[string]string{".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: go test ./...\n"}
+	for k, v := range goService {
+		files[k] = v
+	}
+	cloneOnBranch(e, files, "feature/ci")
+	r := e.tak("calc", "pipeline", "--only", "ci,release")
+	wantCode(t, r, 0)
+	wantOut(t, r, "skip  .github/workflows/taksha-ci.yml: .github/workflows/ci.yml already does this", "no Dockerfile", "Nothing to add")
+}
+
+func TestPipelineRejectedChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/ci")
+	wantCode(t, e.tak("calc", "pipeline"), 3)
+	wantCode(t, e.tak("calc", "reject"), 0)
+	if exists(e, "calc/.github/workflows/taksha-ci.yml") {
+		t.Fatal("reject must not write anything")
+	}
+}
+
+func TestPipelineStatusShowsFailureLog(t *testing.T) {
+	e := newEnv(t)
+	cloneOnBranch(e, goService, "feature/ci")
+	runs := `[{"databaseId":7,"workflowName":"taksha-ci","status":"completed","conclusion":"failure","url":"https://github.com/acme/calc/actions/runs/7","headBranch":"feature/ci","event":"pull_request"},` +
+		`{"databaseId":6,"workflowName":"taksha-ci","status":"completed","conclusion":"success","url":"u6","headBranch":"feature/ci","event":"push"},` +
+		`{"databaseId":5,"workflowName":"taksha-release","status":"in_progress","conclusion":"","url":"u5","headBranch":"feature/ci","event":"push"}]`
+	e.vars = append(e.vars, "FAKE_GH_RUNS="+runs)
+	r := e.tak("calc", "pipeline", "status")
+	wantCode(t, r, 1)
+	wantOut(t, r, "Latest runs on feature/ci:", "FAIL taksha-ci", "...  taksha-release", "taksha-ci failed", "--- FAIL: TestAdd", "Hint: a test failed")
+	if strings.Contains(r.out, "u6") {
+		t.Fatalf("only the latest run of each workflow is shown:\n%s", r.out)
+	}
+	if !strings.Contains(e.ghCalls(), "run list --branch feature/ci") {
+		t.Fatalf("gh calls: %s", e.ghCalls())
 	}
 }
