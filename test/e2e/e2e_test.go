@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -1446,10 +1447,11 @@ func TestUpdateInstallsTheLatestReleaseFromGitHub(t *testing.T) {
 	asset := fmt.Sprintf("tak_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
 	sum := sha256.Sum256(archive)
 	good := hex.EncodeToString(sum[:])
-	sums := good
+	var sums atomic.Value // the handler runs on the server's goroutines
+	sums.Store(good)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/rel/latest", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/rel/tag/v9.9.9", http.StatusFound) })
-	mux.HandleFunc("/rel/download/v9.9.9/checksums.txt", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  %s\n", sums, asset) })
+	mux.HandleFunc("/rel/download/v9.9.9/checksums.txt", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  %s\n", sums.Load(), asset) })
 	mux.HandleFunc("/rel/download/v9.9.9/"+asset, func(w http.ResponseWriter, r *http.Request) { w.Write(archive) })
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
@@ -1465,12 +1467,12 @@ func TestUpdateInstallsTheLatestReleaseFromGitHub(t *testing.T) {
 	wantCode(t, r, 0)
 	wantOut(t, r, "tak 9.9.9 is available")
 
-	sums = strings.Repeat("0", 64) // a tampered download is refused
+	sums.Store(strings.Repeat("0", 64)) // a tampered download is refused
 	r = e.run("", url, bin, "update")
 	if r.code == 0 || !strings.Contains(r.out, "checksum mismatch") {
 		t.Fatalf("tampered release installed: %d %s", r.code, r.out)
 	}
-	sums = good
+	sums.Store(good)
 
 	r = e.run("", url, bin, "update")
 	wantCode(t, r, 0)
