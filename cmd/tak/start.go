@@ -18,6 +18,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
+	"github.com/satyapanigrahy/taksha/internal/jira"
 	"github.com/satyapanigrahy/taksha/internal/locate"
 	"github.com/satyapanigrahy/taksha/internal/naming"
 	"github.com/satyapanigrahy/taksha/internal/update"
@@ -163,8 +164,7 @@ var ghAuthLogin = func() error {
 // to use, then runs `tak new --github`, which asks again at the repo and pr
 // gates. Saying no pushes nothing.
 func offerPublish(a asker, path string, in *bufio.Reader, out io.Writer) error {
-	name := filepath.Base(path)
-	fmt.Fprintf(out, "\n%s is not on GitHub yet.\n", name)
+	fmt.Fprintf(out, "\n%s is not on GitHub yet.\n", filepath.Base(path))
 	ok, err := a.confirm("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n")
 	if err != nil {
 		return err
@@ -173,27 +173,8 @@ func offerPublish(a asker, path string, in *bufio.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "Nothing was pushed. Publish later with the command above.")
 		return nil
 	}
-	if _, err := exec.LookPath("gh"); err != nil {
-		fmt.Fprintln(out, "Publishing needs the GitHub CLI. Install it from https://cli.github.com (on Windows: winget install GitHub.cli), then run the command above.")
-		return nil
-	}
-	login := ghLogin()
-	if login == "" {
-		fmt.Fprintln(out, "You are not signed in to GitHub. Starting GitHub's own sign-in (gh auth login): it opens your browser, and tak never sees your password.")
-		if err := ghAuthLogin(); err != nil {
-			return fmt.Errorf("GitHub sign-in did not finish (%v). Nothing was pushed; run `gh auth login`, then the command above", err)
-		}
-		if login = ghLogin(); login == "" {
-			return errors.New("still not signed in to GitHub. Nothing was pushed; run `gh auth login`, then the command above")
-		}
-	}
-	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", login)
-	owner, err := a.confirm(fmt.Sprintf("Publish under which account? (Enter for %s, or type an organization)", login), login)
-	if err != nil {
-		return err
-	}
 	fmt.Fprintln(out)
-	return runCLI([]string{"new", name, "--dir", filepath.Dir(path), "--github", owner}, in, out)
+	return runCLI([]string{"publish", "--path", path}, in, out)
 }
 
 // lastStart is the guided run saved in .taksha/start.json: every answer as
@@ -399,6 +380,25 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 			a.mem.keep(q, path) // continue with the folder found, without searching again
 		}
 	}
+	if path != "" {
+		name, cur := filepath.Base(path), gitflow.CurrentBranch(path)
+		fmt.Fprintf(a.out, "What do you want to do with %s?\n", name)
+		fmt.Fprintln(a.out, "  1) Work on a new feature or fix (from a Jira ticket or your description)")
+		fmt.Fprintf(a.out, "  2) Push my branch (%s) to GitHub and open a PR\n", cur)
+		what, err := a.ask("Choose 1 (feature or fix) or 2 (push to GitHub)", "1")
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if what == "2" {
+			return publishPlan(path, cur)
+		}
+		if what != "1" {
+			if a.mem != nil {
+				a.mem.forget("Choose 1 (feature or fix) or 2 (push to GitHub)")
+			}
+			return nil, nil, nil, fmt.Errorf("please choose 1 or 2, not %q", what)
+		}
+	}
 	baseDef := "main"
 	if path != "" {
 		if cur := gitflow.CurrentBranch(path); cur != "" && cur != "HEAD" {
@@ -409,9 +409,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	fmt.Fprintln(a.out, "Describe the change you want. An AI coding agent makes it on a new branch;")
-	fmt.Fprintln(a.out, "nothing is pushed until you approve. Leave empty to make the change yourself.")
-	desc, err := a.ask("Your prompt", "")
+	desc, ticket, summary, err := askWork(a)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -421,11 +419,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 			return nil, nil, nil, err
 		}
 	}
-	ticket, err := a.ask("Ticket id (optional)", "")
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	branchQ, suggested := "New branch name", gitflow.SuggestBranch(ticket, desc)
+	branchQ, suggested := "New branch name", gitflow.SuggestBranch(ticket, summary)
 	if suggested != "" {
 		branchQ = "New branch name (suggested, Enter to accept)"
 	}
@@ -470,6 +464,69 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 		"Merging stays with you: review the PR, then `tak change merge <number>`")
 	then := []string{dir, "change", "pr", "--base", base, "--title", agent.Subject(desc), "--body", "Opened by Taksha from this prompt:\n\n" + desc}
 	return args, plan, then, nil
+}
+
+// askWork asks what to build: a Jira ticket (read with the person's own Jira
+// token when one is set) or a description. It returns the agent's prompt
+// (empty: the person makes the change), the ticket id, and a short summary
+// for the branch name.
+func askWork(a asker) (prompt, ticket, summary string, err error) {
+	ticket, err = a.ask("Jira ticket (key like PAY-42, or its link; Enter to skip)", "")
+	if err != nil {
+		return
+	}
+	if ticket != "" {
+		if key, _ := jira.Key(ticket); key != "" {
+			issue, ferr := jira.Fetch(ticket)
+			ticket = key
+			if ferr == nil {
+				fmt.Fprintf(a.out, "%s: %s\n", issue.Key, issue.Summary)
+				extra, err := a.ask("Anything to add for the coding agent? (Enter to skip)", "")
+				if err != nil {
+					return "", "", "", err
+				}
+				prompt, summary = issue.Prompt(), issue.Summary
+				if extra != "" {
+					prompt += ". Also: " + extra
+				}
+				return prompt, ticket, summary, nil
+			}
+			fmt.Fprintln(a.out, ferr)
+		}
+		fmt.Fprintf(a.out, "Describe what %s needs. An AI coding agent builds it on a new branch; nothing is pushed until you approve.\n", ticket)
+		prompt, err = a.ask("Requirements for "+ticket, "")
+		if err != nil {
+			return
+		}
+		if prompt != "" {
+			prompt = ticket + ": " + prompt
+		}
+		return prompt, ticket, strings.TrimPrefix(prompt, ticket+": "), nil
+	}
+	fmt.Fprintln(a.out, "Describe the feature or fix. An AI coding agent builds it on a new branch;")
+	fmt.Fprintln(a.out, "nothing is pushed until you approve. Leave empty to make the change yourself.")
+	prompt, err = a.ask("Your requirements", "")
+	return prompt, "", prompt, err
+}
+
+// publishPlan is option 2 for a folder: push its branch and open a PR.
+func publishPlan(path, branch string) ([]string, []string, []string, error) {
+	plan := []string{
+		"Check: a feature branch (not main), nothing uncommitted, your git name and email, GitHub CLI installed",
+		"Check you are signed in to GitHub; if not, start GitHub's own sign-in (tak never sees your password)",
+	}
+	if gitflow.HasRemote(path) {
+		plan = append(plan, "Check the remote (origin) is reachable and find its default branch")
+	} else {
+		plan = append(plan,
+			"No remote yet: ask which account or organization, check the name is free",
+			"Ask you, then create the private GitHub repository and push main (the PR base)")
+	}
+	plan = append(plan,
+		"Build and run the tests locally",
+		fmt.Sprintf("Ask you before pushing %s and opening the PR, then post Taksha's review on it", branch),
+		"Merging stays with you: review the PR, then `tak change merge <number>`")
+	return []string{"publish", "--path", path}, plan, nil, nil
 }
 
 func isRepoURL(s string) bool {
