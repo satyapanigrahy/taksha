@@ -758,7 +758,7 @@ func interactive() bool {
 
 // ghLogin is the GitHub account gh is signed in to, or "".
 func ghLogin() string {
-	if _, err := exec.LookPath("gh"); err != nil {
+	if !findTool("gh") {
 		return ""
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

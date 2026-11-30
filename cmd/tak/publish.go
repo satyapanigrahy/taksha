@@ -75,8 +75,8 @@ func cmdPublish(args []string, in *bufio.Reader, out io.Writer) error {
 		ident = ident[:i+1]
 	}
 	ok("git identity " + ident)
-	if err := run.Need("gh"); err != nil {
-		return errors.New("publishing needs the GitHub CLI. Install it (Windows: winget install GitHub.cli; macOS: brew install gh; others: https://cli.github.com), open a new terminal so it is found, then run this again. Everything tak needs: `tak doctor`, or docs/prerequisites.md")
+	if err := ensureGH(in, out); err != nil {
+		return err
 	}
 	ok("GitHub CLI installed")
 	login := ghLogin()
