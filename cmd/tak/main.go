@@ -46,7 +46,7 @@ const usage = `tak: take a service from code to cloud, with your approval at eve
 Usage:
   tak                 (or tak start) asks: new or existing service? Then shows the plan
   tak new [name] [--prompt "what to build"] [--agent claude|gemini|codex|copilot] [--group com.example] [--dir .] [--port 8080] [--branch feature/scaffold-<name>] [--github <owner>] [--skip-tests]
-  tak change start --repo <url> --base <branch> [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"] [--agent <name>]
+  tak change start (--repo <url> --base <branch> | --path <folder> [--base <branch>]) [--branch <name> | --ticket <id> --desc <text>] [--prompt "what to change"] [--agent <name>]
   tak change pr --base <branch> --title <text> [--body <text>] [--skip-tests]
   tak change merge <pr-number>
   tak pipeline [--base main] [--only ci,security,release] [--force]   add CI, security scan and image release workflows
@@ -447,7 +447,8 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	var c common
 	c.register(fs)
 	repo := fs.String("repo", "", "repository URL to clone")
-	base := fs.String("base", "", "base branch")
+	path := fs.String("path", "", "a repository already on this computer (instead of --repo)")
+	base := fs.String("base", "", "base branch (with --path: the folder's current branch)")
 	branch := fs.String("branch", "", "new feature branch name")
 	ticket := fs.String("ticket", "", "ticket id used to suggest a branch name")
 	desc := fs.String("desc", "", "short description used to suggest a branch name")
@@ -469,8 +470,23 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 
 	switch sub {
 	case "start":
-		if *repo == "" || *base == "" {
-			return errors.New("--repo and --base are required")
+		if *path != "" {
+			abs, err := filepath.Abs(*path)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Stat(filepath.Join(abs, ".git")); err != nil {
+				return fmt.Errorf("%s is not a git repository (no .git folder)", abs)
+			}
+			*path, *dir = abs, abs
+			if *base == "" {
+				*base = gitflow.CurrentBranch(abs)
+			}
+			if *base == "" || *base == "HEAD" {
+				return errors.New("could not tell the folder's current branch; give --base")
+			}
+		} else if *repo == "" || *base == "" {
+			return errors.New("give --repo and --base to clone a repository, or --path for one already on this computer")
 		}
 		agent.Select(*agentName)
 		if *prompt != "" {
@@ -494,10 +510,27 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := run.Need("git"); err != nil {
 			return err
 		}
-		if err := f.Start(*repo, *base, *branch, *dir); err != nil {
+		if *path != "" {
+			err = f.StartLocal(*path, *base, *branch)
+		} else {
+			err = f.Start(*repo, *base, *branch, *dir)
+		}
+		if err != nil {
 			return err
 		}
+		publish := ""
+		if *path != "" && !c.dryRun && !gitflow.HasRemote(*path) {
+			login := ghLogin()
+			if login == "" {
+				login = "<owner>"
+			}
+			publish = fmt.Sprintf("\n%s is not on GitHub yet, so there is no PR to open. To publish it as a private repo and open a PR into main (tak asks you first):\n  tak new %s --dir %s --github %s\n", *path, filepath.Base(*path), filepath.Dir(*path), login)
+		}
 		if *prompt == "" {
+			if publish != "" {
+				fmt.Fprintf(out, "Ready: make your changes in %s on %s and run `tak test`.%s", *dir, *branch, publish)
+				return nil
+			}
 			fmt.Fprintf(out, "Ready: make your changes in %s, run the tests, then `tak change pr --base %s --title ...`.\n", *dir, *base)
 			return nil
 		}
@@ -511,6 +544,10 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 				return err
 			}
 			fmt.Fprintf(out, "\nYour change is ready on %s%s.\n", *branch, tr.summary())
+		}
+		if publish != "" {
+			fmt.Fprintf(out, "Look at the change with `git show` in %s.%s", *dir, publish)
+			return nil
 		}
 		fmt.Fprintf(out, "Next: cd %s, look at the change (git show), then `tak change pr --base %s --title ...`.\n", *dir, *base)
 		return nil

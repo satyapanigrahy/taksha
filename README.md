@@ -84,6 +84,10 @@ cd orders-api && mvn verify
 # 3. Change an existing service on a new branch
 tak change start --repo https://github.com/you/orders-api --base main --ticket PAY-42 --desc "add retry"   # stops at the branch gate
 tak approve                 # clones and creates the branch
+# or work in a folder already on this computer (base defaults to its current branch):
+#   tak change start --path ~/code/orders-api --ticket PAY-42 --desc "add retry"
+# In the guided `tak`, option 2 also takes just the service's name and searches this
+# computer for it (your home folder first, then every drive after asking; folder names only).
 tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Make and runs the tests
 tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate

@@ -68,6 +68,54 @@ func (f *Flow) Start(repo, base, branch, dir string) error {
 	return f.R.Run("git", "switch", "-c", branch)
 }
 
+// StartLocal creates branch from base in a repository already on this
+// computer, after a gate. Uncommitted work stops it, so nothing is lost.
+func (f *Flow) StartLocal(dir, base, branch string) error {
+	if err := ValidBranch(branch); err != nil {
+		return err
+	}
+	probe := &run.Runner{Dir: dir, Out: f.R.Out}
+	if !f.R.DryRun {
+		if cur, err := probe.Output("git", "rev-parse", "--abbrev-ref", "HEAD"); err != nil {
+			return fmt.Errorf("%s is not a git repository: %w", dir, err)
+		} else if cur == branch {
+			fmt.Fprintf(f.R.Out, "Using %s, already on %s.\n", dir, branch)
+			f.R.Dir = dir
+			return nil
+		}
+		if st, err := probe.Output("git", "status", "--porcelain"); err != nil {
+			return err
+		} else if st != "" {
+			return fmt.Errorf("%s has uncommitted changes; commit or stash them first, then run this again", dir)
+		}
+	}
+	if err := f.G.Ask(gate.Request{
+		Step:    "branch",
+		Title:   fmt.Sprintf("Create branch %s from %s in %s", branch, base, dir),
+		Ref:     dir + "@" + branch,
+		Details: []string{"cd " + dir, "git switch -c " + branch + " " + base},
+	}); err != nil {
+		return err
+	}
+	f.R.Dir = dir
+	return f.R.Run("git", "switch", "-c", branch, base)
+}
+
+// CurrentBranch is the branch checked out in dir, or "".
+func CurrentBranch(dir string) string {
+	cur, err := (&run.Runner{Dir: dir}).Output("git", "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return ""
+	}
+	return cur
+}
+
+// HasRemote reports whether dir has an origin to push to.
+func HasRemote(dir string) bool {
+	_, err := (&run.Runner{Dir: dir}).Output("git", "remote", "get-url", "origin")
+	return err == nil
+}
+
 // OpenPR pushes the current branch and opens a pull request against base.
 // PushForPR stops at the pr gate, then pushes the current feature branch.
 // It returns the branch so the caller can open the PR.
