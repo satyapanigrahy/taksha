@@ -65,6 +65,7 @@ case "$1 $2" in
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
+  "api user")  [ -n "$FAKE_GH_LOGIN" ] && echo "$FAKE_GH_LOGIN" ;;
   "run view")  printf 'build\tTests run: 3, Failures: 1, Errors: 0\nbuild\t--- FAIL: TestAdd\n' ;;
 esac
 exit 0
@@ -236,8 +237,9 @@ func TestNewScaffoldsACommittedService(t *testing.T) {
 	if files := e.git("orders-api", "ls-tree", "-r", "--name-only", "main"); files != "" {
 		t.Fatalf("main must hold no code, only an empty first commit; has:\n%s", files)
 	}
-	if e.ghCalls() != "" {
-		t.Fatalf("plain tak new must not call gh: %s", e.ghCalls())
+	// Only a read-only lookup of the signed-in account, to suggest the publish command.
+	if calls := strings.TrimSpace(strings.ReplaceAll(e.ghCalls(), "api user --jq .login", "")); calls != "" {
+		t.Fatalf("plain tak new must not change anything on GitHub: %s", e.ghCalls())
 	}
 }
 
@@ -642,7 +644,7 @@ func TestStartNewServiceAsksThenScaffolds(t *testing.T) {
 	// new, name, default group, port 9090, default branch, no GitHub owner, go ahead
 	r := e.takIn("", "1\n\nbilling-api\n\n9090\n\n\n\n", "start")
 	wantCode(t, r, 0)
-	wantOut(t, r, "what are we working on?", "Here is what tak will do:",
+	wantOut(t, r, "what are we working on?", "sign in first with `gh auth login`", "Here is what tak will do:",
 		"Command: tak new billing-api --group com.example --port 9090 --branch feature/scaffold-billing-api", "Created billing-api")
 	if !exists(e, "billing-api/pom.xml") {
 		t.Fatal("service was not scaffolded")
@@ -719,6 +721,33 @@ func TestStartContinueCanChangeAnswers(t *testing.T) {
 	r = e.takIn("", "e\n\n\nledger-api\n\n\n\n\n\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Choose 1 or 2 [1]", "[billing-api]", "Created ledger-api")
+}
+
+func TestNewSuggestsThePublishCommandForYourAccount(t *testing.T) {
+	e := newEnv(t)
+	r := e.takWith("", []string{"FAKE_GH_LOGIN=satya"}, "new", "orders-api")
+	wantCode(t, r, 0)
+	wantOut(t, r, "To publish it and open a PR into main, run: tak new orders-api --github satya")
+	r = e.tak("", "new", "billing-api", "--local")
+	wantOut(t, r, "tak new billing-api --github <owner>")
+}
+
+func TestStartDefaultsOwnerToYourGitHubAccount(t *testing.T) {
+	e := newEnv(t)
+	e.vars = append(e.vars, "FAKE_GH_LOGIN=satya")
+	// new, no prompt, name, group, port, branch, owner (Enter = satya), go ahead
+	r := e.takIn("", "1\n\nbilling-api\n\n\n\n\n\n", "start")
+	wantCode(t, r, 3) // stops at the repo gate
+	wantOut(t, r, "Signed in to GitHub as satya", "(Enter for your account, - to keep it local) [satya]", "github.com/satya/billing-api", "== Gate: repo ==")
+	// "-" keeps it local, and it is not offered again.
+	e2 := newEnv(t)
+	e2.vars = append(e2.vars, "FAKE_GH_LOGIN=satya")
+	r = e2.takIn("", "1\n\nledger-api\n\n\n\n-\n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "--local", "stays on this computer", "Created ledger-api")
+	if strings.Contains(r.out, "Gate: repo") {
+		t.Fatal("keeping it local must not ask to publish")
+	}
 }
 
 func TestStartSayNoChangesNothing(t *testing.T) {

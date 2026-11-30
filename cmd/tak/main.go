@@ -192,6 +192,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	skipTests := fs.Bool("skip-tests", false, "open the PR without running the tests first")
 	prompt := fs.String("prompt", "", "describe the service; an AI coding agent builds it on the feature branch")
 	agentName := fs.String("agent", "", "AI coding agent for --prompt: claude (default), gemini, codex, copilot, or a command line")
+	local := fs.Bool("local", false, "keep the service on this computer; do not offer to publish it")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err
@@ -267,7 +268,18 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 			fmt.Fprintf(out, "\nYour code is ready on %s%s.\n", *featBranch, tr.summary())
 		}
 		fmt.Fprintf(out, "Local repository ready on branch %s (main has only an empty first commit).\n", *featBranch)
-		fmt.Fprintln(out, "Re-run with --github <owner> to publish it and open a PR into main.")
+		login := ""
+		if !*local && !c.dryRun {
+			login = ghLogin()
+		}
+		later := "tak new " + name
+		if *dir != "." {
+			later += " --dir " + *dir
+		}
+		if login == "" {
+			login = "<owner>"
+		}
+		fmt.Fprintf(out, "To publish it and open a PR into main, run: %s --github %s\n", later, login)
 		return nil
 	}
 	if err := run.Need("gh"); err != nil {
@@ -339,6 +351,7 @@ func cmdNew(args []string, in io.Reader, out io.Writer) error {
 	}
 	postReview(r, out, dest, url, branch, "main", tr)
 	fmt.Fprintf(out, "Next: review the PR, then run `tak change merge <number>` in %s.\n", dest)
+	fmt.Fprintf(out, "After that, add CI/CD to it: `tak pipeline` in %s (build, tests, security scan and image release).\n", dest)
 	return nil
 }
 
