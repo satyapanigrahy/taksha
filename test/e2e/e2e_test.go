@@ -923,7 +923,7 @@ case "$1" in
     if grep -q '^destroy' "$3"; then rm -f terraform.tfstate; echo "Destroy complete!"; else echo state > terraform.tfstate; echo "Apply complete!"; fi ;;
   output)
     if [ -f terraform.tfstate ]; then
-      printf '{"cluster_name":{"value":"calc"},"service_name":{"value":"calc"},"region":{"value":"us-east-1"},"log_group":{"value":"/taksha/calc"},"image":{"value":"img"},"port":{"value":%s}}' "${FAKE_APP_PORT:-8080}"
+      printf '{"cluster_name":{"value":"calc"},"service_name":{"value":"calc"},"region":{"value":"us-east-1"},"log_group":{"value":"/taksha/calc"},"image":{"value":"img"},"port":{"value":%s},"resource_group":{"value":"calc-taksha"},"url":{"value":"http://127.0.0.1:%s/"}}' "${FAKE_APP_PORT:-8080}" "${FAKE_APP_PORT:-8080}"
     else echo '{}'; fi ;;
 esac
 `
@@ -938,12 +938,29 @@ case "$1 $2" in
 esac
 `
 
-// cloud adds fake terraform and aws CLIs and an app answering on a local port.
+const fakeAz = `#!/bin/sh
+echo "$*" >> "$FAKE_AZ_LOG"
+case "$1 $2" in
+  "account show") [ -n "$FAKE_AZ_SIGNED_OUT" ] && exit 1; echo 00000000-1111-2222-3333-444444444444 ;;
+esac
+`
+
+const fakeGcloud = `#!/bin/sh
+echo "$*" >> "$FAKE_GCLOUD_LOG"
+case "$*" in
+  "config get-value project") echo "${FAKE_GCP_PROJECT-my-proj}" ;;
+  "auth application-default print-access-token") [ -n "$FAKE_GCP_NO_ADC" ] && exit 1; echo ya29.token ;;
+esac
+`
+
+// cloud adds fake terraform, aws, az and gcloud CLIs and an app answering on a local port.
 func (e *env) cloud() (port string) {
 	e.t.Helper()
 	bin := filepath.Join(e.root, "bin")
 	must(e.t, os.WriteFile(filepath.Join(bin, "terraform"), []byte(fakeTerraform), 0o755))
 	must(e.t, os.WriteFile(filepath.Join(bin, "aws"), []byte(fakeAWS), 0o755))
+	must(e.t, os.WriteFile(filepath.Join(bin, "az"), []byte(fakeAz), 0o755))
+	must(e.t, os.WriteFile(filepath.Join(bin, "gcloud"), []byte(fakeGcloud), 0o755))
 	app := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -954,6 +971,7 @@ func (e *env) cloud() (port string) {
 	e.t.Cleanup(app.Close)
 	port = app.URL[strings.LastIndex(app.URL, ":")+1:]
 	e.vars = append(e.vars, "FAKE_TF_LOG="+filepath.Join(e.root, "tf.log"), "FAKE_AWS_LOG="+filepath.Join(e.root, "aws.log"),
+		"FAKE_AZ_LOG="+filepath.Join(e.root, "az.log"), "FAKE_GCLOUD_LOG="+filepath.Join(e.root, "gcloud.log"),
 		"FAKE_APP_PORT="+port, "TAKSHA_DEPLOY_WAIT=2")
 	return port
 }
@@ -1013,6 +1031,84 @@ func TestDeployWithoutGitHubRemoteAsksForImage(t *testing.T) {
 	r := e.tak("calc", "deploy")
 	wantCode(t, r, 1)
 	wantOut(t, r, "pass --image")
+}
+
+func TestDeployToGCPUsesTheProjectAndChecksTheURL(t *testing.T) {
+	e := newEnv(t)
+	port := e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "deploy", "--cloud", "gcp", "--image", "ghcr.io/acme/calc:latest", "--port", port, "--budget-email", "a@b.c")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Wrote Terraform to deploy/gcp/", "--budget-email is for AWS only", "Deploy calc to GCP (us-central1): 2 to add",
+		"GCP project my-proj, region us-central1, on Cloud Run", "scales to zero")
+	tf := e.log("tf.log")
+	if !strings.Contains(tf, "-var project=my-proj") || !strings.Contains(tf, "-var region=us-central1") || strings.Contains(tf, "budget_email") {
+		t.Fatalf("vars:\n%s", tf)
+	}
+	if !exists(e, "calc/deploy/gcp/main.tf") {
+		t.Fatal("GCP Terraform was not written")
+	}
+	r = e.tak("calc", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Deployed calc", "Live: http://127.0.0.1:"+port+"/ answered 200", "tak destroy --cloud gcp")
+	if e.log("aws.log") != "" {
+		t.Fatalf("GCP deploy must not call aws: %s", e.log("aws.log"))
+	}
+}
+
+func TestDeployToGCPNeedsProjectAndApplicationDefaultLogin(t *testing.T) {
+	e := newEnv(t)
+	e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	e.vars = append(e.vars, "FAKE_GCP_PROJECT=")
+	r := e.tak("calc", "deploy", "--cloud", "gcp", "--image", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "no GCP project is set", "gcloud config set project")
+	e.vars = append(e.vars, "FAKE_GCP_PROJECT=p", "FAKE_GCP_NO_ADC=1")
+	r = e.tak("calc", "deploy", "--cloud", "gcp", "--image", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "gcloud auth application-default login")
+	if exists(e, "calc/deploy") {
+		t.Fatal("nothing may be written when GCP is not ready")
+	}
+}
+
+func TestDeployToAzureThenDestroy(t *testing.T) {
+	e := newEnv(t)
+	port := e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	e.vars = append(e.vars, "FAKE_AZ_SIGNED_OUT=1")
+	r := e.tak("calc", "deploy", "--cloud", "azure", "--image", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "not signed in", "az login")
+	e.vars = append(e.vars, "FAKE_AZ_SIGNED_OUT=")
+
+	r = e.tak("calc", "deploy", "--cloud", "Azure", "--image", "img", "--port", port, "--region", "westeurope")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Deploy calc to Azure (westeurope)", "Azure subscription 00000000-1111", "Container Apps")
+	wantCode(t, e.tak("calc", "approve"), 0)
+	if !strings.Contains(e.log("tf.log"), "-var subscription_id=00000000-1111-2222-3333-444444444444") {
+		t.Fatalf("subscription not passed:\n%s", e.log("tf.log"))
+	}
+
+	r = e.tak("calc", "destroy", "--cloud", "azure")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Destroy calc on Azure")
+	r = e.takIn("calc", "calc\n", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Destroyed calc", "on Azure")
+	if exists(e, "calc/deploy/azure/terraform.tfstate") {
+		t.Fatal("state should be gone")
+	}
+}
+
+func TestDeployRejectsUnknownCloud(t *testing.T) {
+	e := newEnv(t)
+	e.cloud()
+	cloneOnBranch(e, goService, "feature/x")
+	r := e.tak("calc", "deploy", "--cloud", "oracle", "--image", "x")
+	wantCode(t, r, 1)
+	wantOut(t, r, "choose one of aws, azure, gcp")
 }
 
 func TestDestroyNeedsTheServiceNameTyped(t *testing.T) {

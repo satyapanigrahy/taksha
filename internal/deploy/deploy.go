@@ -21,7 +21,32 @@ import (
 var terraform embed.FS
 
 // Clouds that tak deploy supports today.
-var Clouds = []string{"aws"}
+var Clouds = []string{"aws", "azure", "gcp"}
+
+// Cloud describes where a cloud's service runs and its defaults.
+type Cloud struct {
+	Name, Label, Runtime, Region string
+}
+
+var clouds = map[string]Cloud{
+	"aws":   {"aws", "AWS", "ECS Fargate", "us-east-1"},
+	"azure": {"azure", "Azure", "Container Apps", "eastus"},
+	"gcp":   {"gcp", "GCP", "Cloud Run", "us-central1"},
+}
+
+// Lookup returns the cloud named name, or false if tak cannot deploy there.
+func Lookup(name string) (Cloud, bool) {
+	c, ok := clouds[strings.ToLower(name)]
+	return c, ok
+}
+
+// CostNote is the rough monthly cost shown at the apply gate.
+func (c Cloud) CostNote(cpuUnits, memoryMiB int) string {
+	if c.Name == "aws" {
+		return fmt.Sprintf("about $%.0f a month while it runs (Fargate + public IP, us-east-1 prices; logs extra)", MonthlyCostUSD(cpuUnits, memoryMiB))
+	}
+	return fmt.Sprintf("scales to zero when idle: about $0-5 a month for light use, mostly inside the %s free grant", c.Runtime)
+}
 
 // Dir is where a cloud's Terraform lives in the service repo.
 func Dir(repo, cloud string) string { return filepath.Join(repo, "deploy", cloud) }
@@ -64,7 +89,8 @@ type Options struct {
 	Port        int
 	CPU         int
 	Memory      int
-	BudgetEmail string
+	BudgetEmail string   // AWS only
+	Extra       []string // cloud-specific "name=value" pairs, such as subscription_id or project
 }
 
 // Vars returns the -var arguments for terraform plan.
@@ -79,6 +105,9 @@ func (o Options) Vars() []string {
 	}
 	if o.BudgetEmail != "" {
 		v = append(v, "-var", "budget_email="+o.BudgetEmail)
+	}
+	for _, kv := range o.Extra {
+		v = append(v, "-var", kv)
 	}
 	return v
 }
