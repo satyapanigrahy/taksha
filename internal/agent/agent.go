@@ -178,7 +178,7 @@ func Instructions(prompt, kind, branch, testCmd string, newService bool) string 
 
 // Run runs the agent in dir with the full instructions, streaming its output.
 func Run(dir, instructions string, out io.Writer) error {
-	bin, args := Command(instructions)
+	bin, args := Command(OneLine(instructions))
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	tail := &tailBuffer{max: 4096}
@@ -220,6 +220,14 @@ func (t *tailBuffer) Write(p []byte) (int, error) {
 }
 
 func (t *tailBuffer) String() string { return string(t.b) }
+
+// OneLine joins the instructions into a single line for the agent's command
+// line. On Windows, agents installed with npm run through a .cmd file, and
+// cmd.exe drops everything after the first line break of an argument, so the
+// agent would see only the first sentence and not the user's request.
+func OneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
 
 // ID is a short, stable id for a prompt, used in the commit trailer.
 func ID(prompt string) string {

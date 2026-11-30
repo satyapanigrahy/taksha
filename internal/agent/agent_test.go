@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -109,5 +110,25 @@ func TestRunExplainsASignedOutAgent(t *testing.T) {
 	}
 	if !signedOut("Error: Invalid API key") || signedOut("all tests passed") {
 		t.Fatal("signedOut")
+	}
+}
+
+func TestRunPassesTheWholeRequestOnOneLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "fakeagent")
+	log := filepath.Join(dir, "args.txt")
+	os.WriteFile(fake, []byte("#!/bin/sh\nprintf '%s' \"$1\" > "+log+"\n"), 0o755)
+	t.Setenv(Env, fake+" {prompt}")
+	in := Instructions("Store employees\nwith paging", "maven", "feature/x", "mvn verify", true)
+	if err := Run(dir, in, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(log)
+	got := string(b)
+	if strings.ContainsAny(got, "\r\n") || !strings.Contains(got, "User's request: Store employees with paging Rules:") || !strings.Contains(got, "Run `mvn verify`") {
+		t.Fatalf("agent got %q", got)
 	}
 }
