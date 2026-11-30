@@ -57,6 +57,11 @@ irm https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.ps1 | i
 # Go developers, any OS:
 go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 
+# Later, to update: downloads the latest release from GitHub, checks its
+# checksum and replaces tak. No Go, no proxy settings. `tak` tells you
+# (once a day) when a newer version is out; TAKSHA_NO_UPDATE_CHECK=1 turns that off.
+tak update
+
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
 
 # Describe it in plain English. An AI coding agent writes the code on a

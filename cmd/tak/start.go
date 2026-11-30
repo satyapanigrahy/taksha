@@ -20,6 +20,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/locate"
 	"github.com/satyapanigrahy/taksha/internal/naming"
+	"github.com/satyapanigrahy/taksha/internal/update"
 )
 
 // cmdStart asks what you want to do, shows the plan, then runs the matching
@@ -27,6 +28,9 @@ import (
 func cmdStart(in *bufio.Reader, out io.Writer) error {
 	a := asker{in: in, out: out, mem: &memory{}}
 	if interactive() {
+		if n := update.Notice(version); n != "" {
+			fmt.Fprintln(out, n)
+		}
 		// A person is typing: answer each gate here instead of `tak approve`.
 		terminalPrompt = func(r gate.Request) (bool, error) {
 			if r.Confirm != "" {
