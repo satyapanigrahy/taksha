@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -268,11 +269,22 @@ func askNew(a asker) ([]string, []string, error) {
 	if err := gitflow.ValidBranch(branch); err != nil {
 		return nil, nil, err
 	}
-	owner, err := a.ask("GitHub owner for a private repo (leave empty to skip)", "")
+	ownerQ, login := "GitHub owner for a private repo (leave empty to keep it local)", ghLogin()
+	if login != "" {
+		ownerQ = "GitHub owner for a private repo (Enter for your account, - to keep it local)"
+	}
+	owner, err := a.ask(ownerQ, login)
 	if err != nil {
 		return nil, nil, err
 	}
+	keepLocal := owner == "" || owner == "-"
+	if owner == "-" {
+		owner = ""
+	}
 	args := []string{"new", name, "--group", group, "--port", port, "--branch", branch}
+	if keepLocal {
+		args = append(args, "--local")
+	}
 	plan := []string{
 		fmt.Sprintf("Create %s with a Spring Boot 3 / Java 21 service (package %s, port %s)", filepath.Join(".", name), group, port),
 		"Give main only an empty first commit, and commit the code on " + branch,
@@ -289,7 +301,7 @@ func askNew(a asker) ([]string, []string, error) {
 			fmt.Sprintf("Ask you before opening a PR from %s into main, then post Taksha's review on it", branch),
 			"Merging stays with you: review the PR, then `tak change merge <number>`")
 	} else {
-		plan = append(plan, "Nothing is pushed; run it again with a GitHub owner when you want the repo and the PR")
+		plan = append(plan, "Nothing is pushed; it stays on this computer until you publish it")
 	}
 	return args, plan, nil
 }
@@ -477,4 +489,18 @@ func quoteArgs(args []string) string {
 func interactive() bool {
 	fi, err := os.Stdin.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
+
+// ghLogin is the GitHub account gh is signed in to, or "".
+func ghLogin() string {
+	if _, err := exec.LookPath("gh"); err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b, err := exec.CommandContext(ctx, "gh", "api", "user", "--jq", ".login").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(b))
 }
