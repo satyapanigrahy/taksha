@@ -45,10 +45,16 @@ func Write(root string, e Entry) error {
 func User() string { return currentUser() }
 
 func currentUser() string {
+	u := "unknown"
 	for _, k := range []string{"TAKSHA_USER", "USER", "USERNAME"} {
 		if v := os.Getenv(k); v != "" {
-			return v
+			u = v
+			break
 		}
 	}
-	return "unknown"
+	// TAKSHA_VIA names where the decision was made, e.g. "web" for tak serve.
+	if via := os.Getenv("TAKSHA_VIA"); via != "" {
+		u += " (" + via + ")"
+	}
+	return u
 }

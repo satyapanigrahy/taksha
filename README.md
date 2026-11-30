@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS, Azure and GCP), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Next: `tak serve`, a local web page to approve gates. See the [roadmap](#roadmap).
+Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS, Azure and GCP), `tak test`, `tak doctor`, `tak approve | reject`, `tak serve` (web console), `tak status`, the approval gates, the audit log, and the guardrail hook. Next: phase 4, the MCP server and launch. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -122,6 +122,14 @@ gcloud auth application-default login && gcloud config set project <id>   # GCP;
 
 The Terraform goes to `deploy/<cloud>/` in your repo the first time, so you can review and commit it like any code; Taksha keeps your edits. State stays local and git-ignored.
 
+```
+# 6. Approve from a web page instead of the terminal
+cd ~/work                   # a service folder, or the folder that holds your services
+tak serve                   # prints a private link and opens it: waiting gates with Approve / Reject, and every decision
+```
+
+`tak serve` listens on this computer only (127.0.0.1) and needs the secret link it prints in your own terminal, so another machine, another website or an AI agent cannot press its buttons. Approve runs the same `tak approve`, with the same one-time, 30-minute and type-the-name rules; the decision log marks it "(web)".
+
 Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 
 ### As a Claude Code plugin
@@ -150,7 +158,7 @@ commands/         slash commands (/tak-*)
 skills/           approval-gates, lifecycle
 hooks/            guardrail hook + tests
 cmd/tak/          CLI entry point
-internal/         gate, audit, gitflow, scaffold, run
+internal/         gate, audit, console (tak serve), deploy, pipeline, gitflow, scaffold, run
 templates/        service templates (spring-boot)
 docs/adr/         architecture decision records
 ```

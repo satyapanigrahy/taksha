@@ -1215,3 +1215,15 @@ func TestPipelineStatusShowsFailureLog(t *testing.T) {
 		t.Fatalf("gh calls: %s", e.ghCalls())
 	}
 }
+
+// ---------- serve ----------
+
+func TestServeOnlyForAPersonOnThisComputer(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "serve", "--addr", "0.0.0.0:7777")
+	wantCode(t, r, 1)
+	wantOut(t, r, "this computer only")
+	r = e.tak("", "serve", "--no-open")
+	wantCode(t, r, 1)
+	wantOut(t, r, "in your own terminal")
+}
