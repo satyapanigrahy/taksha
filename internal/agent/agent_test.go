@@ -2,6 +2,9 @@ package agent
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -84,5 +87,27 @@ func TestInstalledAndCheckMessage(t *testing.T) {
 	err := Check()
 	if err == nil || !strings.Contains(err.Error(), "npm install -g @openai/codex") || !strings.Contains(err.Error(), "--agent <name>") {
 		t.Fatalf("check: %v", err)
+	}
+}
+
+func TestRunExplainsASignedOutAgent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "fakeagent")
+	os.WriteFile(fake, []byte("#!/bin/sh\necho 'Not logged in · Please run /login'\nexit 1\n"), 0o755)
+	t.Setenv(Env, fake+" {prompt}")
+	var out strings.Builder
+	err := Run(dir, "x", &out)
+	if err == nil || !strings.Contains(err.Error(), "not signed in") || !strings.Contains(err.Error(), "/login") || !strings.Contains(out.String(), "Not logged in") {
+		t.Fatalf("err %v, out %q", err, out.String())
+	}
+	os.WriteFile(fake, []byte("#!/bin/sh\necho 'compile error'\nexit 1\n"), 0o755)
+	if err := Run(dir, "x", &out); err == nil || strings.Contains(err.Error(), "signed in") {
+		t.Fatalf("other failures keep the plain message: %v", err)
+	}
+	if !signedOut("Error: Invalid API key") || signedOut("all tests passed") {
+		t.Fatal("signedOut")
 	}
 }

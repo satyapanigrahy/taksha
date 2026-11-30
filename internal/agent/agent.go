@@ -181,13 +181,45 @@ func Run(dir, instructions string, out io.Writer) error {
 	bin, args := Command(instructions)
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
-	cmd.Stdout, cmd.Stderr = out, out
+	tail := &tailBuffer{max: 4096}
+	w := io.MultiWriter(out, tail)
+	cmd.Stdout, cmd.Stderr = w, w
 	cmd.Stdin = nil
 	if err := cmd.Run(); err != nil {
+		if signedOut(tail.String()) {
+			return fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in (in Claude Code, type /login), then run the same tak command again; nothing was committed", bin, bin)
+		}
 		return fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
 	}
 	return nil
 }
+
+// signedOut reports whether an agent's output says it needs a sign-in.
+func signedOut(s string) bool {
+	s = strings.ToLower(s)
+	for _, m := range []string{"not logged in", "please run /login", "not authenticated", "please log in", "please login", "login required", "authentication required", "no api key", "invalid api key", "unauthorized"} {
+		if strings.Contains(s, m) {
+			return true
+		}
+	}
+	return false
+}
+
+// tailBuffer keeps the last max bytes written to it.
+type tailBuffer struct {
+	max int
+	b   []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > t.max {
+		t.b = t.b[len(t.b)-t.max:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string { return string(t.b) }
 
 // ID is a short, stable id for a prompt, used in the commit trailer.
 func ID(prompt string) string {
