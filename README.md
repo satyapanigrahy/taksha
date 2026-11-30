@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Working today: `tak new`, `tak change start | pr | merge`, `tak deploy` and `tak destroy` (AWS), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Azure and GCP deploy are next. See the [roadmap](#roadmap).
+Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Azure and GCP deploy are next. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -86,6 +86,23 @@ tak change pr --base main --title "Add retry to payment client"   # runs the tes
 tak change merge 7          # checks must be green; stops at the merge gate
 tak approve                 # you approve, Taksha merges
 
+# 4. Add a CI/CD pipeline to any repo (Java, Go, Node, Python, Rust or Make)
+cd orders-api
+tak pipeline                # plans taksha-ci, taksha-security and taksha-release; stops at the pipeline gate
+tak approve                 # commits them on feature/taksha-pipeline (never on main), nothing pushed
+tak change pr --base main --title "Add CI/CD pipeline"
+tak pipeline status         # latest runs; for a failure, the end of its log and a hint
+```
+
+| Workflow | What it does |
+| --- | --- |
+| `taksha-ci.yml` | build and test on every PR and push to main |
+| `taksha-security.yml` | dependency review on PRs and CodeQL code scanning (public repos; private ones need GitHub Advanced Security) |
+| `taksha-release.yml` | build the Docker image and push it to `ghcr.io/<owner>/<repo>` on main and `v*` tags |
+
+Workflows the repo already has are respected: if `ci.yml` already runs the tests, Taksha skips its own CI (`--force` adds it anyway, `--only ci,release` picks parts).
+
+```
 # 5. Deploy to AWS (ECS Fargate, default VPC, no load balancer or NAT: about $13 a month)
 aws configure               # once; tak doctor checks terraform and the AWS sign-in
 tak deploy --budget-email you@example.com   # terraform plan; stops at the apply gate with the plan and the cost
