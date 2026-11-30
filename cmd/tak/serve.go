@@ -60,6 +60,11 @@ func personAtTerminal() bool {
 	if !interactive() {
 		return false
 	}
+	if runtime.GOOS == "windows" {
+		// Windows reports the console and NUL as the same file, so ask
+		// the console itself: only a real console has a console mode.
+		return stdinIsConsole()
+	}
 	st, err := os.Stdin.Stat()
 	if err != nil {
 		return false
