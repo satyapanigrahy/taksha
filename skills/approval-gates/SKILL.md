@@ -11,7 +11,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 
 | Gate | Command | What the human must see first |
 | --- | --- | --- |
-| branch | `tak change start` | repo, base branch, new branch name |
+| branch | `tak change start` | repo (`--repo` clone) or folder (`--path`), base branch, new branch name |
 | code | `tak new --prompt`, `tak change start --prompt` | the prompt, the folder and branch; the AI agent (`--agent claude|gemini|codex|copilot` or a command line; Claude Code by default, `TAKSHA_AGENT` sets the default) may only edit files there |
 | repo | `tak new --github` | owner/name, visibility, feature branch, PR into main |
 | pr | `tak change pr`, `tak new --github` | branch into base, test result and coverage; after approval Taksha opens the PR and posts its review comment |

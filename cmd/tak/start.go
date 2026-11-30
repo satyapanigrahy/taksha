@@ -18,6 +18,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
+	"github.com/satyapanigrahy/taksha/internal/locate"
 	"github.com/satyapanigrahy/taksha/internal/naming"
 )
 
@@ -116,6 +117,10 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	a.mem.run = &lastStart{Args: args, Plan: plan, Then: then}
 	a.mem.save()
 	err = runCLI(args, in, out)
+	if path := argAfter(args, "--path"); err == nil && then == nil && path != "" && interactive() && !gitflow.HasRemote(path) {
+		// A folder that is not on GitHub yet: offer to publish it now.
+		err = offerPublish(a, path, in, out)
+	}
 	if err == nil && then != nil {
 		// The change is coded and tested: go on to the PR from inside the clone.
 		if err = os.Chdir(then[0]); err == nil {
@@ -130,6 +135,61 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "\nThis run did not finish. Fix the problem above, then run `tak` again here to continue where you left off.")
 	}
 	return err
+}
+
+func argAfter(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// ghAuthLogin runs GitHub's own sign-in (browser or token, chosen in gh).
+// tak never sees the password or token.
+var ghAuthLogin = func() error {
+	cmd := exec.Command("gh", "auth", "login")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// offerPublish asks before publishing a local service to GitHub. It signs
+// the person in with gh first if needed, asks which account or organization
+// to use, then runs `tak new --github`, which asks again at the repo and pr
+// gates. Saying no pushes nothing.
+func offerPublish(a asker, path string, in *bufio.Reader, out io.Writer) error {
+	name := filepath.Base(path)
+	fmt.Fprintf(out, "\n%s is not on GitHub yet.\n", name)
+	ok, err := a.confirm("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n")
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(strings.ToLower(ok), "y") {
+		fmt.Fprintln(out, "Nothing was pushed. Publish later with the command above.")
+		return nil
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		fmt.Fprintln(out, "Publishing needs the GitHub CLI. Install it from https://cli.github.com (on Windows: winget install GitHub.cli), then run the command above.")
+		return nil
+	}
+	login := ghLogin()
+	if login == "" {
+		fmt.Fprintln(out, "You are not signed in to GitHub. Starting GitHub's own sign-in (gh auth login): it opens your browser, and tak never sees your password.")
+		if err := ghAuthLogin(); err != nil {
+			return fmt.Errorf("GitHub sign-in did not finish (%v). Nothing was pushed; run `gh auth login`, then the command above", err)
+		}
+		if login = ghLogin(); login == "" {
+			return errors.New("still not signed in to GitHub. Nothing was pushed; run `gh auth login`, then the command above")
+		}
+	}
+	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", login)
+	owner, err := a.confirm(fmt.Sprintf("Publish under which account? (Enter for %s, or type an organization)", login), login)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	return runCLI([]string{"new", name, "--dir", filepath.Dir(path), "--github", owner}, in, out)
 }
 
 // lastStart is the guided run saved in .taksha/start.json: every answer as
@@ -312,14 +372,36 @@ func askNew(a asker) ([]string, []string, error) {
 }
 
 func askExisting(a asker) ([]string, []string, []string, error) {
-	repo, err := a.ask("Repository URL (e.g. https://github.com/you/orders-api)", "")
+	where, err := a.ask("Where is the service? A GitHub URL, a folder path, or just its name", "")
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if repo == "" {
-		return nil, nil, nil, errors.New("a repository URL is needed")
+	if where == "" {
+		return nil, nil, nil, errors.New("give the service's GitHub URL, its folder, or its name")
 	}
-	base, err := a.ask("Base branch to start from", "main")
+	repo, path := "", ""
+	switch {
+	case isRepoURL(where) || isBareRepo(where):
+		repo = where
+	default:
+		const q = "Where is the service? A GitHub URL, a folder path, or just its name"
+		if path, err = findLocal(a, where); err != nil {
+			if a.mem != nil {
+				a.mem.forget(q)
+			}
+			return nil, nil, nil, err
+		}
+		if a.mem != nil {
+			a.mem.keep(q, path) // continue with the folder found, without searching again
+		}
+	}
+	baseDef := "main"
+	if path != "" {
+		if cur := gitflow.CurrentBranch(path); cur != "" && cur != "HEAD" {
+			baseDef = cur
+		}
+	}
+	base, err := a.ask("Base branch to start from", baseDef)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -350,14 +432,22 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if err := gitflow.ValidBranch(branch); err != nil {
 		return nil, nil, nil, err
 	}
-	dir := strings.TrimSuffix(filepath.Base(repo), ".git")
-	if _, err := os.Stat(dir); err == nil {
-		dir += "-" + filepath.Base(branch)
-	}
-	args := []string{"change", "start", "--repo", repo, "--base", base, "--branch", branch, "--dir", dir}
-	plan := []string{
-		fmt.Sprintf("Ask you, then clone %s into %s", repo, dir),
-		fmt.Sprintf("Create branch %s from %s", branch, base),
+	var args, plan []string
+	dir, remote := path, true
+	if path != "" {
+		remote = gitflow.HasRemote(path)
+		args = []string{"change", "start", "--path", path, "--base", base, "--branch", branch}
+		plan = []string{fmt.Sprintf("Ask you, then create branch %s from %s in %s", branch, base, path)}
+	} else {
+		dir = strings.TrimSuffix(filepath.Base(repo), ".git")
+		if _, err := os.Stat(dir); err == nil {
+			dir += "-" + filepath.Base(branch)
+		}
+		args = []string{"change", "start", "--repo", repo, "--base", base, "--branch", branch, "--dir", dir}
+		plan = []string{
+			fmt.Sprintf("Ask you, then clone %s into %s", repo, dir),
+			fmt.Sprintf("Create branch %s from %s", branch, base),
+		}
 	}
 	if desc == "" {
 		plan = append(plan, "Then you make the change, run `tak test` and `tak change pr`")
@@ -366,11 +456,120 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	args = append(args, "--prompt", desc, "--agent", agentChoice)
 	plan = append(plan,
 		fmt.Sprintf("Ask you, then let %s make your change and commit it on %s", agent.Name(), branch),
-		"Build and run the tests locally, with coverage",
+		"Build and run the tests locally, with coverage")
+	if !remote {
+		plan = append(plan, "Nothing is pushed: this folder is not on GitHub yet, so tak shows how to publish it")
+		return args, plan, nil, nil
+	}
+	plan = append(plan,
 		fmt.Sprintf("Ask you before opening a PR from %s into %s, then post Taksha's review on it", branch, base),
 		"Merging stays with you: review the PR, then `tak change merge <number>`")
 	then := []string{dir, "change", "pr", "--base", base, "--title", agent.Subject(desc), "--body", "Opened by Taksha from this prompt:\n\n" + desc}
 	return args, plan, then, nil
+}
+
+func isRepoURL(s string) bool {
+	for _, p := range []string{"http://", "https://", "git@", "ssh://", "file://"} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// isBareRepo reports whether dir is a bare repository (a clone source, with
+// no working folder to change).
+func isBareRepo(dir string) bool {
+	_, head := os.Stat(filepath.Join(dir, "HEAD"))
+	_, wt := os.Stat(filepath.Join(dir, ".git"))
+	return head == nil && wt != nil
+}
+
+// findLocal turns a folder path or a service name into a git folder on this
+// computer. For a name it asks where to look; with no answer it searches the
+// home folder, then (after asking) every drive. It reads only folder names.
+func findLocal(a asker, where string) (string, error) {
+	if fi, err := os.Stat(where); err == nil && fi.IsDir() {
+		abs, _ := filepath.Abs(where)
+		if _, err := os.Stat(filepath.Join(abs, ".git")); err != nil {
+			return "", fmt.Errorf("%s is not a git repository (no .git folder). Use `tak new` for a new service", abs)
+		}
+		return abs, nil
+	}
+	if strings.ContainsAny(where, `/\:`) {
+		return "", fmt.Errorf("no folder %s on this computer", where)
+	}
+	name := where
+	home, _ := os.UserHomeDir()
+	fmt.Fprintf(a.out, "I'll look for a git folder named %s on this computer. tak only reads folder names: it opens no files and sends nothing anywhere.\n", name)
+	root, err := a.confirm("Which folder or drive should I search? (Enter: your home folder, then everywhere)", "")
+	if err != nil {
+		return "", err
+	}
+	var found []string
+	search := func(roots []string, label string) error {
+		fmt.Fprintf(a.out, "Searching %s for %s. This can take up to a minute...\n", label, name)
+		var err error
+		found, err = locate.Find(name, roots, locate.Options{})
+		if errors.Is(err, locate.ErrTimeout) && len(found) == 0 {
+			return fmt.Errorf("could not find %s in time; give its folder path instead", name)
+		}
+		return nil
+	}
+	if root != "" {
+		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
+			return "", fmt.Errorf("no folder %s on this computer", root)
+		}
+		if err := search([]string{root}, root); err != nil {
+			return "", err
+		}
+	} else {
+		if home != "" {
+			if err := search([]string{home}, "your home folder ("+home+")"); err != nil {
+				return "", err
+			}
+		}
+		if len(found) == 0 {
+			drives := locate.Drives()
+			fmt.Fprintf(a.out, "Not in your home folder. Next I'd search everywhere on this computer (%s).\n", strings.Join(drives, " "))
+			ok, err := a.confirm("Search everywhere? (y/n)", "y")
+			if err != nil {
+				return "", err
+			}
+			if !strings.HasPrefix(strings.ToLower(ok), "y") {
+				return "", errors.New("stopped; run `tak` again and give the service's folder path")
+			}
+			if err := search(drives, "everywhere"); err != nil {
+				return "", err
+			}
+		}
+	}
+	switch len(found) {
+	case 0:
+		return "", fmt.Errorf("found no git folder named %s; give its folder path instead", name)
+	case 1:
+		ok, err := a.confirm(fmt.Sprintf("Found %s. Use it? (y/n)", found[0]), "y")
+		if err != nil {
+			return "", err
+		}
+		if !strings.HasPrefix(strings.ToLower(ok), "y") {
+			return "", errors.New("stopped; run `tak` again and give the service's folder path")
+		}
+		return found[0], nil
+	}
+	fmt.Fprintf(a.out, "Found %d folders named %s:\n", len(found), name)
+	for i, p := range found {
+		fmt.Fprintf(a.out, "  %d) %s\n", i+1, p)
+	}
+	pick, err := a.confirm("Which one? (number)", "1")
+	if err != nil {
+		return "", err
+	}
+	n, err := strconv.Atoi(pick)
+	if err != nil || n < 1 || n > len(found) {
+		return "", fmt.Errorf("please pick 1 to %d, not %q", len(found), pick)
+	}
+	return found[n-1], nil
 }
 
 // askAgent lets the person pick the AI coding agent, marking which ones are

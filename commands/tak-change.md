@@ -1,13 +1,13 @@
 ---
 description: Change an existing service on a new branch, open a PR, loop on review, merge only on approval
-argument-hint: <repo-url> <base-branch> [what to change]
+argument-hint: <repo-url | folder> [base-branch] [what to change]
 ---
 
 Make a change to an existing service with Taksha. Arguments: $ARGUMENTS
 
 Follow the `approval-gates` skill for every gated step.
 
-1. **Branch gate.** Confirm the repository URL and base branch. Suggest a branch name (`feature/<ticket>-<short-desc>`) and let the user change it. Run `tak change start --repo <url> --base <base> --branch <name>`; it stops at the gate. Ask the user to approve (`! tak approve`).
+1. **Branch gate.** Confirm where the service is and the base branch. Suggest a branch name (`feature/<ticket>-<short-desc>`) and let the user change it. For a GitHub URL run `tak change start --repo <url> --base <base> --branch <name>` (it clones). For a folder already on this computer run `tak change start --path <folder> --branch <name>` (base defaults to the folder's current branch; uncommitted changes stop it). If the user gives only the service's name, ask which folder or drive to look in; search folder names only, and ask before searching beyond their home folder. It stops at the gate. Ask the user to approve (`! tak approve`). A folder with no GitHub remote has no PR step: tak prints how to publish it with `tak new <name> --dir <parent> --github <owner>`; the guided `tak` asks whether to publish now, runs `gh auth login` first if the user is not signed in (tak never sees the password), and asks which account or organization to use. Repo and PR gates still apply.
 2. **Understand the repo** before editing: build tool, tests, existing pipeline, CLAUDE.md, CONTRIBUTING.md.
 3. **Make the change.** Keep it focused. Run `tak test` (it detects Maven, Gradle, npm/yarn/pnpm, Go, Python, Rust or a Makefile). Show a short diff summary and the test result.
 4. **Open the PR** with `tak change pr --base <base> --title "<title>" --body "<what and why>"` (pushing a feature branch is not gated). It runs the tests first and refuses to push if they fail; use `--skip-tests` only if the user agrees, and say so in the PR. Fill the repo's PR template if there is one.

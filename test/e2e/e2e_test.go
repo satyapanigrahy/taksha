@@ -65,7 +65,8 @@ case "$1 $2" in
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
-  "api user")  [ -n "$FAKE_GH_LOGIN" ] && echo "$FAKE_GH_LOGIN" ;;
+  "api user")  if [ -n "$FAKE_GH_LOGIN" ]; then echo "$FAKE_GH_LOGIN"; elif [ -f "$FAKE_GH_LOG.signedin" ]; then echo signed-in-user; fi ;;
+  "auth login") touch "$FAKE_GH_LOG.signedin" ;;
   "run view")  printf 'build\tTests run: 3, Failures: 1, Errors: 0\nbuild\t--- FAIL: TestAdd\n' ;;
 esac
 exit 0
@@ -1306,4 +1307,121 @@ func TestServeOnlyForAPersonOnThisComputer(t *testing.T) {
 	r = e.tak("", "serve", "--no-open")
 	wantCode(t, r, 1)
 	wantOut(t, r, "in your own terminal")
+}
+
+// localRepo makes a git repository at dir (relative to the sandbox root)
+// with files committed on branch, and no remote.
+func (e *env) localRepo(dir, branch string, files map[string]string) {
+	e.t.Helper()
+	e.mkdir(dir)
+	e.git(dir, "init", "-q", "-b", branch)
+	for f, body := range files {
+		must(e.t, os.MkdirAll(filepath.Dir(filepath.Join(e.root, dir, f)), 0o755))
+		must(e.t, os.WriteFile(filepath.Join(e.root, dir, f), []byte(body), 0o644))
+	}
+	e.git(dir, "add", ".")
+	e.git(dir, "commit", "-q", "-m", "init")
+}
+
+func TestChangeStartInALocalFolder(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("work/calc", "feature/scaffold-calc", goService)
+	must(t, os.WriteFile(filepath.Join(e.root, "work/calc/scratch.txt"), []byte("wip"), 0o644))
+	r := e.tak("", "change", "start", "--path", "work/calc", "--branch", "feature/notes", "--prompt", "Add release notes")
+	if r.code == 0 || !strings.Contains(r.out, "uncommitted changes") {
+		t.Fatalf("uncommitted work must stop it: %d %s", r.code, r.out)
+	}
+	must(t, os.Remove(filepath.Join(e.root, "work/calc/scratch.txt")))
+
+	r = e.tak("", "change", "start", "--path", "work/calc", "--branch", "feature/notes", "--prompt", "Add release notes")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: branch ==", "Create branch feature/notes from feature/scaffold-calc in "+filepath.Join(e.root, "work/calc"))
+	if got := e.git("work/calc", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/scaffold-calc" {
+		t.Fatalf("nothing may change before approval, on %q", got)
+	}
+	wantCode(t, e.tak("", "approve"), 3) // code gate
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Committed the agent's work on feature/notes", "Tests passed", "is not on GitHub yet",
+		"tak new calc --dir "+filepath.Join(e.root, "work"))
+	if got := e.git("work/calc", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/notes" || !exists(e, "work/calc/AGENT_NOTES.md") {
+		t.Fatalf("branch %q, agent change missing", got)
+	}
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatal("no PR without a remote")
+	}
+}
+
+func TestStartFindsAnExistingServiceByName(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("home/code/employee-service", "feature/scaffold-employee-service", map[string]string{"README.md": "# employee-service\n"})
+	e.localRepo("home/node_modules/employee-service", "main", map[string]string{"x": "y"}) // never searched
+	home := []string{"HOME=" + filepath.Join(e.root, "home"), "USERPROFILE=" + filepath.Join(e.root, "home")}
+	e.vars = append(e.vars, home...)
+	// existing, name, search home (Enter), use it, base (Enter = current branch),
+	// no prompt, ticket, accept branch, go ahead
+	r := e.takIn("", "2\nemployee-service\n\ny\n\n\nEMP-7\n\ny\n", "start")
+	wantCode(t, r, 3)
+	dir := filepath.Join(e.root, "home/code/employee-service")
+	wantOut(t, r, "only reads folder names", "Searching your home folder", "Found "+dir+". Use it?",
+		"Base branch to start from [feature/scaffold-employee-service]", "--path "+dir, "== Gate: branch ==")
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "is not on GitHub yet")
+	if got := e.git("home/code/employee-service", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/emp-7" {
+		t.Fatalf("branch = %q", got)
+	}
+
+	// Not in the home folder: tak asks before searching everywhere.
+	r = e.takIn("", "2\nno-such-service\n\nn\n", "start")
+	if r.code == 0 {
+		t.Fatal("should stop")
+	}
+	wantOut(t, r, "Not in your home folder", "Search everywhere? (y/n)", "give the service's folder path")
+}
+
+func TestStartOffersToPublishALocalServiceAndSignsIn(t *testing.T) {
+	e := newEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+	e.git("", "init", "-q", "-b", "main", "svc")
+	e.git("svc", "commit", "-q", "--allow-empty", "-m", "Initial commit")
+	e.git("svc", "switch", "-q", "-c", "feature/scaffold-svc")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "README.md"), []byte("# svc\n"), 0o644))
+	e.git("svc", "add", ".")
+	e.git("svc", "commit", "-q", "-m", "scaffold")
+	dir := filepath.Join(e.root, "svc")
+	// existing, folder, base, no prompt, ticket, branch, go ahead, y branch gate,
+	// y publish, (gh sign-in), Enter for the account, y repo gate, y pr gate
+	input := "2\n" + dir + "\n\n\nSVC-1\n\ny\ny\ny\n\ny\ny\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "svc is not on GitHub yet", "Publish it now", "not signed in to GitHub", "tak never sees your password",
+		"Signed in to GitHub as signed-in-user", "== Gate: repo ==", "== Gate: pr ==")
+	calls := e.ghCalls()
+	for _, want := range []string{"auth login", "repo create signed-in-user/svc --private", "pr create --base main --head feature/svc-1"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("gh calls lack %q:\n%s\n%s", want, calls, r.out)
+		}
+	}
+}
+
+func TestStartPublishNoPushesNothing(t *testing.T) {
+	e := newEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+	e.localRepo("svc", "feature/scaffold-svc", map[string]string{"README.md": "x"})
+	input := "2\n" + filepath.Join(e.root, "svc") + "\n\n\nSVC-2\n\ny\ny\nn\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "Publish it now", "Nothing was pushed")
+	if strings.Contains(e.ghCalls(), "repo create") || strings.Contains(e.ghCalls(), "auth login") {
+		t.Fatalf("no must push nothing: %s", e.ghCalls())
+	}
 }
