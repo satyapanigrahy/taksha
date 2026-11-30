@@ -77,11 +77,11 @@ func ensureGH(in *bufio.Reader, out io.Writer) error {
 	cmd := installCmd("gh")
 	if cmd != nil && personAtTerminal() && in != nil {
 		fmt.Fprintln(out, "The GitHub CLI (gh) is not installed. tak needs it to create the repository and open the PR.")
-		ans, err := (asker{in: in, out: out}).confirm("Install it now with: "+strings.Join(cmd[:4], " ")+"? (y/n)", "y")
+		yes, err := (asker{in: in, out: out}).yesNo("Install it now with: "+strings.Join(cmd[:4], " ")+"? (y/n)", "y")
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(strings.ToLower(ans), "y") {
+		if yes {
 			c := exec.Command(cmd[0], cmd[1:]...)
 			c.Stdin, c.Stdout, c.Stderr = os.Stdin, out, out
 			if err := c.Run(); err != nil {
