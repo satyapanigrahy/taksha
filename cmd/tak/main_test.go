@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -101,5 +102,31 @@ func TestReject(t *testing.T) {
 	out.Reset()
 	if err := runCLI([]string{"reject"}, strings.NewReader(""), &out); err != nil || !strings.Contains(out.String(), "Nothing was changed") {
 		t.Fatalf("reject: %v\n%s", err, out.String())
+	}
+}
+
+func TestRunSelfPassesStdinAndMarksWebDecisions(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script stand-in")
+	}
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "tak")
+	script := "#!/bin/sh\nread typed\necho \"$1 $typed $TAKSHA_VIA $(pwd)\"\n[ \"$typed\" = stop ] && exit 3\n[ \"$typed\" = bad ] && exit 1\nexit 0\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	run := runSelf(fake)
+	if err := run(dir, []string{"approve"}, "calc\n", &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "approve calc web") {
+		t.Fatalf("out: %q", out.String())
+	}
+	if err := run(dir, []string{"approve"}, "stop\n", &out); err != nil {
+		t.Fatalf("stopping at the next gate is not an error: %v", err)
+	}
+	if err := run(dir, []string{"approve"}, "bad\n", &out); err == nil {
+		t.Fatal("a failed step must be reported")
 	}
 }

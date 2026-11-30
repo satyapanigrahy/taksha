@@ -58,6 +58,7 @@ Usage:
   tak reject          cancel it
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
+  tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
   tak version
 
@@ -108,6 +109,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdApprove(shared, out)
 	case "reject":
 		return cmdReject(out)
+	case "serve":
+		return cmdServe(args[1:], out)
 	case "test":
 		return cmdTest(out)
 	case "doctor":

@@ -44,6 +44,11 @@ if printf '%s' "$c" | grep -Eq '(^|[;&| ])(script|expect|unbuffer|socat|ptyexec|
   block "running tak inside a fake terminal would let the agent answer its own gates. Run the gated tak command plainly; the human approves with tak approve."
 fi
 
+# tak serve prints a link that can approve gates; only a person starts it.
+if printf '%s' "$c" | grep -Eq '(^|[;&| ])tak serve'; then
+  block "tak serve is the person's own approval console. Ask the user to run it in their own terminal; do not start it or call its pages."
+fi
+
 # `tak approve` carries out a gated step. Claude Code must always ask the
 # human first, even in auto-accept mode. Humans can also run it themselves.
 if printf '%s' "$c" | grep -Eq '(^|[;&| ])tak approve'; then
