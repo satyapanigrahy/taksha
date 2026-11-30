@@ -106,7 +106,7 @@ func cmdPublish(args []string, in *bufio.Reader, out io.Writer) error {
 			*owner = login
 			if personAtTerminal() && in != nil {
 				a := asker{in: in, out: out}
-				if *owner, err = a.confirm(fmt.Sprintf("Publish under which account? (Enter for %s, or type an organization)", login), login); err != nil {
+				if *owner, err = a.askValid(fmt.Sprintf("Publish under which account? (Enter for %s, or type an organization)", login), login, checkOwner); err != nil {
 					return err
 				}
 			}

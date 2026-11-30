@@ -1384,7 +1384,7 @@ func TestStartFindsAnExistingServiceByName(t *testing.T) {
 	if r.code == 0 {
 		t.Fatal("should stop")
 	}
-	wantOut(t, r, "Not in your home folder", "Search everywhere? (y/n)", "give the service's folder path")
+	wantOut(t, r, "Not in your home folder", "Search everywhere? (y/n)", "no-such-service is not in your home folder; give its folder path instead", "Where is the service?")
 }
 
 func TestStartPushesALocalBranchAndSignsIn(t *testing.T) {
@@ -1558,4 +1558,54 @@ func TestStartReadsTheJiraTicketAsThePrompt(t *testing.T) {
 	if strings.Contains(r.out, "tok") {
 		t.Fatal("the Jira token must never be printed")
 	}
+}
+
+func TestStartAsksAgainOnWrongAnswers(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("taken")
+	// menu: 3 (no), then 1; prompt empty; name: empty, "my service", "taken"
+	// (folder exists), then ok; group: Com.Example, then default; port: abc,
+	// 70000, then 9090; branch: main, then default; owner: "bad owner!", then -;
+	// go ahead: maybe, then y
+	in := "3\n1\n\n\nmy service\ntaken\nbilling-api\nCom.Example\n\nabc\n70000\n9090\nmain\n\nbad owner!\n-\nmaybe\ny\n"
+	r := e.takIn("", in, "start")
+	wantCode(t, r, 0)
+	wantOut(t, r,
+		`"3" is not one of the choices`,
+		"a service name is needed",
+		`"my service" has spaces`,
+		"a folder named taken already exists here",
+		`"Com.Example" is not a Java group`,
+		`"abc" is not a port`, `"70000" is not a port`,
+		`refusing to work directly on protected branch "main"`,
+		`"bad owner!" is not a GitHub account`,
+		`"maybe" is not y or n`,
+		"Command: tak new billing-api --group com.example --port 9090 --branch feature/scaffold-billing-api --local",
+		"Created billing-api")
+	saved, _ := os.ReadFile(filepath.Join(e.root, ".taksha", "start.json"))
+	if strings.Contains(string(saved), "my service") || strings.Contains(string(saved), "abc") {
+		t.Fatalf("wrong answers must not be saved: %s", saved)
+	}
+}
+
+func TestStartExistingAsksAgainOnWrongAnswers(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("svc", "feature/scaffold-svc", map[string]string{"README.md": "x"})
+	e.git("svc", "branch", "feature/taken")
+	dir := filepath.Join(e.root, "svc")
+	// where: empty, an unreachable URL, then the folder; what: 9, then 1;
+	// base: nope, then default; ticket: a sentence, then empty; requirements
+	// empty; branch: feature/taken (exists), then feature/new; go ahead
+	in := "2\n\nhttps://127.0.0.1:1/x/y.git\n" + dir + "\n9\n1\nnope\n\nadd a search endpoint\n\n\nfeature/taken\nfeature/new\ny\n"
+	r := e.takIn("", in, "start")
+	wantCode(t, r, 3)
+	wantOut(t, r,
+		"tak needs to know which service",
+		"cannot reach https://127.0.0.1:1/x/y.git",
+		`"9" is not one of the choices`,
+		"there is no branch nope in svc",
+		"that looks like a description, not a ticket id",
+		"branch feature/taken already exists in svc",
+		"--path "+dir+" --base feature/scaffold-svc --branch feature/new",
+		"== Gate: branch ==")
 }

@@ -35,11 +35,9 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		// A person is typing: answer each gate here instead of `tak approve`.
 		terminalPrompt = func(r gate.Request) (bool, error) {
 			if r.Confirm != "" {
-				typed, err := a.confirm(fmt.Sprintf("Type %q to confirm", r.Confirm), "")
-				return typed == r.Confirm, err
+				return a.typeToConfirm(r.Confirm)
 			}
-			ans, err := a.confirm("Approve this step? (y/n)", "")
-			return strings.HasPrefix(strings.ToLower(ans), "y"), err
+			return a.yesNo("Approve this step? (y/n)", "")
 		}
 		defer func() { terminalPrompt = nil }()
 	}
@@ -55,11 +53,11 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		for _, q := range last.Order {
 			fmt.Fprintf(out, "  %s: %s\n", q, short(last.Answers[q]))
 		}
-		pick, err := a.confirm("Continue where you left off? (y = continue, e = change answers, n = start over)", "y")
+		pick, err := a.choose("Continue where you left off? (y = continue, e = change answers, n = start over)", "y", "y", "yes", "e", "n", "no")
 		if err != nil {
 			return err
 		}
-		switch strings.ToLower(pick)[:1] {
+		switch pick[:1] {
 		case "y":
 			a.mem.load(last, true)
 			if len(last.Args) > 0 {
@@ -78,23 +76,15 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 			fmt.Fprintln(out, "  1) A new service")
 			fmt.Fprintln(out, "  2) An existing service")
 		}
-		choice, err := a.ask("Choose 1 or 2", "")
-		if err != nil {
-			return err
-		}
-		if choice != "1" && choice != "2" && choice != "new" && choice != "existing" {
-			a.mem.forget("Choose 1 or 2")
-		}
+		choice, err := a.pick("Choose 1 or 2", "", "1", "2", "new", "existing")
 		if err != nil {
 			return err
 		}
 		switch choice {
 		case "1", "new":
 			args, plan, err = askNew(a)
-		case "2", "existing":
-			args, plan, then, err = askExisting(a)
 		default:
-			return fmt.Errorf("please choose 1 or 2, not %q", choice)
+			args, plan, then, err = askExisting(a)
 		}
 		if err != nil {
 			if len(a.mem.answers) > 0 {
@@ -109,11 +99,11 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, p)
 	}
 	fmt.Fprintln(out, "Command: tak "+quoteArgs(args))
-	ok, err := a.confirm("Go ahead? (y/n)", "y")
+	ok, err := a.yesNo("Go ahead? (y/n)", "y")
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(strings.ToLower(ok), "y") {
+	if !ok {
 		fmt.Fprintln(out, "Stopped. Nothing was changed.")
 		clearLastStart()
 		return nil
@@ -165,11 +155,11 @@ var ghAuthLogin = func() error {
 // gates. Saying no pushes nothing.
 func offerPublish(a asker, path string, in *bufio.Reader, out io.Writer) error {
 	fmt.Fprintf(out, "\n%s is not on GitHub yet.\n", filepath.Base(path))
-	ok, err := a.confirm("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n")
+	ok, err := a.yesNo("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n")
 	if err != nil {
 		return err
 	}
-	if !strings.HasPrefix(strings.ToLower(ok), "y") {
+	if !ok {
 		fmt.Fprintln(out, "Nothing was pushed. Publish later with the command above.")
 		return nil
 	}
@@ -289,29 +279,20 @@ func askNew(a asker) ([]string, []string, error) {
 	if suggested != "" {
 		nameQ = "Service name (suggested from your prompt, Enter to accept)"
 	}
-	name, err := a.ask(nameQ, suggested)
+	name, err := a.askValid(nameQ, suggested, checkServiceName)
 	if err != nil {
 		return nil, nil, err
 	}
-	if name == "" || strings.ContainsAny(name, ` /\`) {
-		return nil, nil, errors.New("the service name must be one word, like orders-api")
-	}
-	group, err := a.ask("Java group", "com.example")
+	group, err := a.askValid("Java group", "com.example", checkGroup)
 	if err != nil {
 		return nil, nil, err
 	}
-	port, err := a.ask("HTTP port", "8080")
+	port, err := a.askValid("HTTP port", "8080", checkPort)
 	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := strconv.Atoi(port); err != nil {
-		return nil, nil, fmt.Errorf("port must be a number, not %q", port)
-	}
-	branch, err := a.ask("Feature branch for the first code", "feature/scaffold-"+name)
+	branch, err := a.askValid("Feature branch for the first code", "feature/scaffold-"+name, checkNewBranch(""))
 	if err != nil {
-		return nil, nil, err
-	}
-	if err := gitflow.ValidBranch(branch); err != nil {
 		return nil, nil, err
 	}
 	ownerQ, login := "GitHub owner for a private repo (leave empty to keep it local)", ghLogin()
@@ -323,7 +304,7 @@ func askNew(a asker) ([]string, []string, error) {
 	if login != "" {
 		ownerQ = "GitHub owner for a private repo (Enter for your account, - to keep it local)"
 	}
-	owner, err := a.ask(ownerQ, login)
+	owner, err := a.askValid(ownerQ, login, checkOwner)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -357,46 +338,45 @@ func askNew(a asker) ([]string, []string, error) {
 }
 
 func askExisting(a asker) ([]string, []string, []string, error) {
-	where, err := a.ask("Where is the service? A GitHub URL, a folder path, or just its name", "")
+	const whereQ = "Where is the service? A GitHub URL, a folder path, or just its name"
+	repo, path := "", ""
+	var branches []string // the remote's branches, for a URL
+	_, err := a.askValid(whereQ, "", func(where string) error {
+		switch {
+		case where == "":
+			return errors.New("tak needs to know which service: paste its GitHub URL, give its folder, or type its name (like employee-service)")
+		case isRepoURL(where) || isBareRepo(where):
+			b, err := remoteBranches(where)
+			if err != nil {
+				return err
+			}
+			repo, branches = where, b
+			return nil
+		}
+		p, err := findLocal(a, where)
+		if err != nil {
+			return err
+		}
+		path = p
+		return nil
+	})
 	if err != nil {
 		return nil, nil, nil, err
 	}
-	if where == "" {
-		return nil, nil, nil, errors.New("give the service's GitHub URL, its folder, or its name")
-	}
-	repo, path := "", ""
-	switch {
-	case isRepoURL(where) || isBareRepo(where):
-		repo = where
-	default:
-		const q = "Where is the service? A GitHub URL, a folder path, or just its name"
-		if path, err = findLocal(a, where); err != nil {
-			if a.mem != nil {
-				a.mem.forget(q)
-			}
-			return nil, nil, nil, err
-		}
-		if a.mem != nil {
-			a.mem.keep(q, path) // continue with the folder found, without searching again
-		}
+	if path != "" && a.mem != nil {
+		a.mem.keep(whereQ, path) // continue with the folder found, without searching again
 	}
 	if path != "" {
 		name, cur := filepath.Base(path), gitflow.CurrentBranch(path)
 		fmt.Fprintf(a.out, "What do you want to do with %s?\n", name)
 		fmt.Fprintln(a.out, "  1) Work on a new feature or fix (from a Jira ticket or your description)")
 		fmt.Fprintf(a.out, "  2) Push my branch (%s) to GitHub and open a PR\n", cur)
-		what, err := a.ask("Choose 1 (feature or fix) or 2 (push to GitHub)", "1")
+		what, err := a.pick("Choose 1 (feature or fix) or 2 (push to GitHub)", "1", "1", "2")
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if what == "2" {
 			return publishPlan(path, cur)
-		}
-		if what != "1" {
-			if a.mem != nil {
-				a.mem.forget("Choose 1 (feature or fix) or 2 (push to GitHub)")
-			}
-			return nil, nil, nil, fmt.Errorf("please choose 1 or 2, not %q", what)
 		}
 	}
 	baseDef := "main"
@@ -405,7 +385,16 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 			baseDef = cur
 		}
 	}
-	base, err := a.ask("Base branch to start from", baseDef)
+	if path == "" && !contains(branches, baseDef) && len(branches) > 0 {
+		baseDef = branches[0]
+		for _, b := range []string{"main", "master", "develop"} {
+			if contains(branches, b) {
+				baseDef = b
+				break
+			}
+		}
+	}
+	base, err := a.askValid("Base branch to start from", baseDef, checkBase(path, branches))
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -423,11 +412,8 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if suggested != "" {
 		branchQ = "New branch name (suggested, Enter to accept)"
 	}
-	branch, err := a.ask(branchQ, suggested)
+	branch, err := a.askValid(branchQ, suggested, checkNewBranch(path))
 	if err != nil {
-		return nil, nil, nil, err
-	}
-	if err := gitflow.ValidBranch(branch); err != nil {
 		return nil, nil, nil, err
 	}
 	var args, plan []string
@@ -471,7 +457,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 // (empty: the person makes the change), the ticket id, and a short summary
 // for the branch name.
 func askWork(a asker) (prompt, ticket, summary string, err error) {
-	ticket, err = a.ask("Jira ticket (key like PAY-42, or its link; Enter to skip)", "")
+	ticket, err = a.askValid("Jira ticket (key like PAY-42, or its link; Enter to skip)", "", checkTicket)
 	if err != nil {
 		return
 	}
@@ -563,9 +549,20 @@ func findLocal(a asker, where string) (string, error) {
 	name := where
 	home, _ := os.UserHomeDir()
 	fmt.Fprintf(a.out, "I'll look for a git folder named %s on this computer. tak only reads folder names: it opens no files and sends nothing anywhere.\n", name)
-	root, err := a.confirm("Which folder or drive should I search? (Enter: your home folder, then everywhere)", "")
-	if err != nil {
-		return "", err
+	var root string
+	for try := 1; ; try++ {
+		r, err := a.confirm("Which folder or drive should I search? (Enter: your home folder, then everywhere)", "")
+		if err != nil {
+			return "", err
+		}
+		if fi, err := os.Stat(r); r == "" || (err == nil && fi.IsDir()) {
+			root = r
+			break
+		}
+		if try >= maxTries {
+			return "", fmt.Errorf("no folder %s on this computer", r)
+		}
+		fmt.Fprintf(a.out, "  There is no folder %s on this computer. Give a folder or drive (like C:\\ or %s), or press Enter.\n", r, home)
 	}
 	var found []string
 	search := func(roots []string, label string) error {
@@ -578,9 +575,6 @@ func findLocal(a asker, where string) (string, error) {
 		return nil
 	}
 	if root != "" {
-		if fi, err := os.Stat(root); err != nil || !fi.IsDir() {
-			return "", fmt.Errorf("no folder %s on this computer", root)
-		}
 		if err := search([]string{root}, root); err != nil {
 			return "", err
 		}
@@ -593,12 +587,12 @@ func findLocal(a asker, where string) (string, error) {
 		if len(found) == 0 {
 			drives := locate.Drives()
 			fmt.Fprintf(a.out, "Not in your home folder. Next I'd search everywhere on this computer (%s).\n", strings.Join(drives, " "))
-			ok, err := a.confirm("Search everywhere? (y/n)", "y")
+			ok, err := a.yesNo("Search everywhere? (y/n)", "y")
 			if err != nil {
 				return "", err
 			}
-			if !strings.HasPrefix(strings.ToLower(ok), "y") {
-				return "", errors.New("stopped; run `tak` again and give the service's folder path")
+			if !ok {
+				return "", fmt.Errorf("%s is not in your home folder; give its folder path instead", name)
 			}
 			if err := search(drives, "everywhere"); err != nil {
 				return "", err
@@ -609,12 +603,12 @@ func findLocal(a asker, where string) (string, error) {
 	case 0:
 		return "", fmt.Errorf("found no git folder named %s; give its folder path instead", name)
 	case 1:
-		ok, err := a.confirm(fmt.Sprintf("Found %s. Use it? (y/n)", found[0]), "y")
+		ok, err := a.yesNo(fmt.Sprintf("Found %s. Use it? (y/n)", found[0]), "y")
 		if err != nil {
 			return "", err
 		}
-		if !strings.HasPrefix(strings.ToLower(ok), "y") {
-			return "", errors.New("stopped; run `tak` again and give the service's folder path")
+		if !ok {
+			return "", errors.New("then give the service's folder path")
 		}
 		return found[0], nil
 	}
@@ -622,14 +616,15 @@ func findLocal(a asker, where string) (string, error) {
 	for i, p := range found {
 		fmt.Fprintf(a.out, "  %d) %s\n", i+1, p)
 	}
-	pick, err := a.confirm("Which one? (number)", "1")
+	nums := make([]string, len(found))
+	for i := range found {
+		nums[i] = strconv.Itoa(i + 1)
+	}
+	pick, err := a.choose("Which one? (number)", "1", nums...)
 	if err != nil {
 		return "", err
 	}
-	n, err := strconv.Atoi(pick)
-	if err != nil || n < 1 || n > len(found) {
-		return "", fmt.Errorf("please pick 1 to %d, not %q", len(found), pick)
-	}
+	n, _ := strconv.Atoi(pick)
 	return found[n-1], nil
 }
 
@@ -664,21 +659,25 @@ func askAgent(a asker) (string, error) {
 		}
 	}
 	fmt.Fprintln(a.out, "  Or type another agent's command line; {prompt} is replaced by your prompt.")
-	pick, err := a.ask("Agent", def)
-	if err != nil {
-		return "", err
-	}
-	if n, err := strconv.Atoi(pick); err == nil {
-		if n < 1 || n > len(choices) {
-			return "", fmt.Errorf("pick a number from 1 to %d", len(choices))
+	var chosen string
+	_, err := a.askValid("Agent", def, func(pick string) error {
+		if pick == "" {
+			return fmt.Errorf("pick a number from 1 to %d, or type an agent's command line", len(choices))
 		}
-		pick = choices[n-1]
-	}
-	agent.Select(pick)
-	if err := agent.Check(); err != nil {
-		return "", err
-	}
-	return pick, nil
+		if n, err := strconv.Atoi(pick); err == nil {
+			if n < 1 || n > len(choices) {
+				return fmt.Errorf("pick a number from 1 to %d", len(choices))
+			}
+			pick = choices[n-1]
+		}
+		agent.Select(pick)
+		if err := agent.Check(); err != nil {
+			return err
+		}
+		chosen = pick
+		return nil
+	})
+	return chosen, err
 }
 
 func contains(list []string, s string) bool {
