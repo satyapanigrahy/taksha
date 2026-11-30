@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 2 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Multi-cloud deploy arrives in phase 3. See the [roadmap](#roadmap).
+Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Azure and GCP deploy are next. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -101,6 +101,16 @@ tak pipeline status         # latest runs; for a failure, the end of its log and
 | `taksha-release.yml` | build the Docker image and push it to `ghcr.io/<owner>/<repo>` on main and `v*` tags |
 
 Workflows the repo already has are respected: if `ci.yml` already runs the tests, Taksha skips its own CI (`--force` adds it anyway, `--only ci,release` picks parts).
+
+```
+# 5. Deploy to AWS (ECS Fargate, default VPC, no load balancer or NAT: about $13 a month)
+aws configure               # once; tak doctor checks terraform and the AWS sign-in
+tak deploy --budget-email you@example.com   # terraform plan; stops at the apply gate with the plan and the cost
+tak approve                 # applies exactly that plan, then checks the service answers on its public IP
+tak destroy                 # stops at the destroy gate; tak approve asks you to type the service name
+```
+
+The Terraform goes to `deploy/aws/` in your repo the first time, so you can review and commit it like any code; Taksha keeps your edits. State stays local and git-ignored.
 
 Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 
