@@ -88,6 +88,8 @@ tak approve                 # clones and creates the branch
 #   tak change start --path ~/code/orders-api --ticket PAY-42 --desc "add retry"
 # In the guided `tak`, option 2 also takes just the service's name and searches this
 # computer for it (your home folder first, then every drive after asking; folder names only).
+# A folder that is not on GitHub yet: tak asks whether to publish it, signs you in with
+# `gh auth login` if needed (tak never sees your password), then asks at the repo and PR gates.
 tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Make and runs the tests
 tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate

@@ -65,7 +65,8 @@ case "$1 $2" in
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
-  "api user")  [ -n "$FAKE_GH_LOGIN" ] && echo "$FAKE_GH_LOGIN" ;;
+  "api user")  if [ -n "$FAKE_GH_LOGIN" ]; then echo "$FAKE_GH_LOGIN"; elif [ -f "$FAKE_GH_LOG.signedin" ]; then echo signed-in-user; fi ;;
+  "auth login") touch "$FAKE_GH_LOG.signedin" ;;
   "run view")  printf 'build\tTests run: 3, Failures: 1, Errors: 0\nbuild\t--- FAIL: TestAdd\n' ;;
 esac
 exit 0
@@ -1377,4 +1378,50 @@ func TestStartFindsAnExistingServiceByName(t *testing.T) {
 		t.Fatal("should stop")
 	}
 	wantOut(t, r, "Not in your home folder", "Search everywhere? (y/n)", "give the service's folder path")
+}
+
+func TestStartOffersToPublishALocalServiceAndSignsIn(t *testing.T) {
+	e := newEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+	e.git("", "init", "-q", "-b", "main", "svc")
+	e.git("svc", "commit", "-q", "--allow-empty", "-m", "Initial commit")
+	e.git("svc", "switch", "-q", "-c", "feature/scaffold-svc")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "README.md"), []byte("# svc\n"), 0o644))
+	e.git("svc", "add", ".")
+	e.git("svc", "commit", "-q", "-m", "scaffold")
+	dir := filepath.Join(e.root, "svc")
+	// existing, folder, base, no prompt, ticket, branch, go ahead, y branch gate,
+	// y publish, (gh sign-in), Enter for the account, y repo gate, y pr gate
+	input := "2\n" + dir + "\n\n\nSVC-1\n\ny\ny\ny\n\ny\ny\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "svc is not on GitHub yet", "Publish it now", "not signed in to GitHub", "tak never sees your password",
+		"Signed in to GitHub as signed-in-user", "== Gate: repo ==", "== Gate: pr ==")
+	calls := e.ghCalls()
+	for _, want := range []string{"auth login", "repo create signed-in-user/svc --private", "pr create --base main --head feature/svc-1"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("gh calls lack %q:\n%s\n%s", want, calls, r.out)
+		}
+	}
+}
+
+func TestStartPublishNoPushesNothing(t *testing.T) {
+	e := newEnv(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+	e.localRepo("svc", "feature/scaffold-svc", map[string]string{"README.md": "x"})
+	input := "2\n" + filepath.Join(e.root, "svc") + "\n\n\nSVC-2\n\ny\ny\nn\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "Publish it now", "Nothing was pushed")
+	if strings.Contains(e.ghCalls(), "repo create") || strings.Contains(e.ghCalls(), "auth login") {
+		t.Fatalf("no must push nothing: %s", e.ghCalls())
+	}
 }

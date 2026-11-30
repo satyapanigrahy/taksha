@@ -117,6 +117,10 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	a.mem.run = &lastStart{Args: args, Plan: plan, Then: then}
 	a.mem.save()
 	err = runCLI(args, in, out)
+	if path := argAfter(args, "--path"); err == nil && then == nil && path != "" && interactive() && !gitflow.HasRemote(path) {
+		// A folder that is not on GitHub yet: offer to publish it now.
+		err = offerPublish(a, path, in, out)
+	}
 	if err == nil && then != nil {
 		// The change is coded and tested: go on to the PR from inside the clone.
 		if err = os.Chdir(then[0]); err == nil {
@@ -131,6 +135,61 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		fmt.Fprintln(out, "\nThis run did not finish. Fix the problem above, then run `tak` again here to continue where you left off.")
 	}
 	return err
+}
+
+func argAfter(args []string, flag string) string {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag {
+			return args[i+1]
+		}
+	}
+	return ""
+}
+
+// ghAuthLogin runs GitHub's own sign-in (browser or token, chosen in gh).
+// tak never sees the password or token.
+var ghAuthLogin = func() error {
+	cmd := exec.Command("gh", "auth", "login")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+	return cmd.Run()
+}
+
+// offerPublish asks before publishing a local service to GitHub. It signs
+// the person in with gh first if needed, asks which account or organization
+// to use, then runs `tak new --github`, which asks again at the repo and pr
+// gates. Saying no pushes nothing.
+func offerPublish(a asker, path string, in *bufio.Reader, out io.Writer) error {
+	name := filepath.Base(path)
+	fmt.Fprintf(out, "\n%s is not on GitHub yet.\n", name)
+	ok, err := a.confirm("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n")
+	if err != nil {
+		return err
+	}
+	if !strings.HasPrefix(strings.ToLower(ok), "y") {
+		fmt.Fprintln(out, "Nothing was pushed. Publish later with the command above.")
+		return nil
+	}
+	if _, err := exec.LookPath("gh"); err != nil {
+		fmt.Fprintln(out, "Publishing needs the GitHub CLI. Install it from https://cli.github.com (on Windows: winget install GitHub.cli), then run the command above.")
+		return nil
+	}
+	login := ghLogin()
+	if login == "" {
+		fmt.Fprintln(out, "You are not signed in to GitHub. Starting GitHub's own sign-in (gh auth login): it opens your browser, and tak never sees your password.")
+		if err := ghAuthLogin(); err != nil {
+			return fmt.Errorf("GitHub sign-in did not finish (%v). Nothing was pushed; run `gh auth login`, then the command above", err)
+		}
+		if login = ghLogin(); login == "" {
+			return errors.New("still not signed in to GitHub. Nothing was pushed; run `gh auth login`, then the command above")
+		}
+	}
+	fmt.Fprintf(out, "Signed in to GitHub as %s.\n", login)
+	owner, err := a.confirm(fmt.Sprintf("Publish under which account? (Enter for %s, or type an organization)", login), login)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(out)
+	return runCLI([]string{"new", name, "--dir", filepath.Dir(path), "--github", owner}, in, out)
 }
 
 // lastStart is the guided run saved in .taksha/start.json: every answer as
