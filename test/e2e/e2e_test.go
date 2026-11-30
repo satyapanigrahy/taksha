@@ -644,7 +644,7 @@ func TestStartNewServiceAsksThenScaffolds(t *testing.T) {
 	// new, name, default group, port 9090, default branch, no GitHub owner, go ahead
 	r := e.takIn("", "1\n\nbilling-api\n\n9090\n\n\n\n", "start")
 	wantCode(t, r, 0)
-	wantOut(t, r, "what are we working on?", "Here is what tak will do:",
+	wantOut(t, r, "what are we working on?", "sign in first with `gh auth login`", "Here is what tak will do:",
 		"Command: tak new billing-api --group com.example --port 9090 --branch feature/scaffold-billing-api", "Created billing-api")
 	if !exists(e, "billing-api/pom.xml") {
 		t.Fatal("service was not scaffolded")
@@ -738,7 +738,7 @@ func TestStartDefaultsOwnerToYourGitHubAccount(t *testing.T) {
 	// new, no prompt, name, group, port, branch, owner (Enter = satya), go ahead
 	r := e.takIn("", "1\n\nbilling-api\n\n\n\n\n\n", "start")
 	wantCode(t, r, 3) // stops at the repo gate
-	wantOut(t, r, "(Enter for your account, - to keep it local) [satya]", "github.com/satya/billing-api", "== Gate: repo ==")
+	wantOut(t, r, "Signed in to GitHub as satya", "(Enter for your account, - to keep it local) [satya]", "github.com/satya/billing-api", "== Gate: repo ==")
 	// "-" keeps it local, and it is not offered again.
 	e2 := newEnv(t)
 	e2.vars = append(e2.vars, "FAKE_GH_LOGIN=satya")

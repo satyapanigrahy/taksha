@@ -270,6 +270,11 @@ func askNew(a asker) ([]string, []string, error) {
 		return nil, nil, err
 	}
 	ownerQ, login := "GitHub owner for a private repo (leave empty to keep it local)", ghLogin()
+	if login == "" {
+		fmt.Fprintln(a.out, "To publish to GitHub, sign in first with `gh auth login` (it opens your browser). You can also keep it local and publish later.")
+	} else {
+		fmt.Fprintf(a.out, "Signed in to GitHub as %s. Type an organization name instead to publish there.\n", login)
+	}
 	if login != "" {
 		ownerQ = "GitHub owner for a private repo (Enter for your account, - to keep it local)"
 	}
