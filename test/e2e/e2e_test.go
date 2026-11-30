@@ -670,6 +670,29 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	}
 }
 
+func TestStartContinuesARunThatFailed(t *testing.T) {
+	e := newEnv(t)
+	must(t, os.WriteFile(filepath.Join(e.root, "billing-api"), []byte("in the way"), 0o644))
+	r := e.takIn("", "1\n\nbilling-api\n\n9090\n\n\n\n", "start")
+	wantCode(t, r, 1)
+	wantOut(t, r, "did not finish", "run `tak` again here to continue")
+	must(t, os.Remove(filepath.Join(e.root, "billing-api")))
+
+	// No questions again: continue, then go ahead.
+	r = e.takIn("", "\n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "this did not finish", "tak new billing-api --group com.example --port 9090", "Continue where you left off?", "Created billing-api")
+	if strings.Contains(r.out, "what are we working on?") {
+		t.Fatalf("must not ask again:\n%s", r.out)
+	}
+	// Finished: the next run starts fresh.
+	r = e.takIn("", "1\n\nbilling-api-2\n\n\n\n\nn\n", "start")
+	wantOut(t, r, "what are we working on?")
+	if strings.Contains(r.out, "left off") {
+		t.Fatal("a finished run must not be offered again")
+	}
+}
+
 func TestStartSayNoChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	r := e.takIn("", "1\n\nbilling-api\n\n\n\n\nn\n", "start")

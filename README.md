@@ -72,6 +72,8 @@ tak new --prompt "Build an employee service that stores leave requests"
 
 # Not sure which command? Just run tak. It asks "new or existing service?",
 # asks a few questions, shows the plan, and stops at the gate as usual.
+# If a run fails part-way (say the AI agent was not signed in), fix it and run
+# tak again in the same folder: it offers to continue without asking again.
 tak
 
 # 2. Scaffold a Spring Boot 3 / Java 21 service
