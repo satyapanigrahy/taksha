@@ -23,3 +23,19 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Classic token with public_repo scope; lets GoReleaser open the winget PR.
           WINGET_GITHUB_TOKEN: ${{ secrets.WINGET_GITHUB_TOKEN }}
+      # Ask the public Go module mirror and checksum database for the new
+      # version right away, so `go install ...@latest` and `@vX.Y.Z` work for
+      # everyone minutes after the tag instead of returning 404 for a while.
+      - name: Warm the Go module mirror
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          cd "$(mktemp -d)"
+          for i in 1 2 3 4 5 6; do
+            if GOPROXY=https://proxy.golang.org GOFLAGS=-mod=mod go install "github.com/satyapanigrahy/taksha/cmd/tak@${TAG}"; then
+              GOPROXY=https://proxy.golang.org go list -m "github.com/satyapanigrahy/taksha@latest"
+              exit 0
+            fi
+            echo "Mirror not ready yet; retrying in 30s ($i/6)"; sleep 30
+          done
+          echo "::warning::proxy.golang.org did not serve ${TAG} yet; it will catch up on its own"
