@@ -60,6 +60,9 @@ Usage:
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
   tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
+  tak publish [--path .] [--github <owner>] [--base main]   push this feature branch to GitHub and open a PR,
+                      after checking branch, uncommitted work, git identity, gh sign-in and the remote
+                      (no remote: creates a private repo first, at the repo gate)
   tak update [--check] [--version v0.3.5]   install the latest release from GitHub over this tak
   tak version
 
@@ -121,6 +124,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 	case "version":
 		fmt.Fprintln(out, "tak", version)
 		return nil
+	case "publish":
+		return cmdPublish(args[1:], shared, out)
 	case "update":
 		return cmdUpdate(args[1:], out)
 	default:
@@ -523,11 +528,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		}
 		publish := ""
 		if *path != "" && !c.dryRun && !gitflow.HasRemote(*path) {
-			login := ghLogin()
-			if login == "" {
-				login = "<owner>"
-			}
-			publish = fmt.Sprintf("\n%s is not on GitHub yet, so there is no PR to open. To publish it as a private repo and open a PR into main (tak asks you first):\n  tak new %s --dir %s --github %s\n", *path, filepath.Base(*path), filepath.Dir(*path), login)
+			publish = fmt.Sprintf("\n%s is not on GitHub yet, so there is no PR to open. To publish it as a private repo and open a PR (tak checks your GitHub sign-in and asks you first):\n  tak publish --path %s\n", *path, *path)
 		}
 		if *prompt == "" {
 			if publish != "" {

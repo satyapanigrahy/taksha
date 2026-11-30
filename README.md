@@ -93,8 +93,15 @@ tak approve                 # clones and creates the branch
 #   tak change start --path ~/code/orders-api --ticket PAY-42 --desc "add retry"
 # In the guided `tak`, option 2 also takes just the service's name and searches this
 # computer for it (your home folder first, then every drive after asking; folder names only).
-# A folder that is not on GitHub yet: tak asks whether to publish it, signs you in with
-# `gh auth login` if needed (tak never sees your password), then asks at the repo and PR gates.
+# For a folder, it then asks: 1) work on a feature or fix, or 2) push my branch to GitHub.
+#   1) Give a Jira ticket (PAY-42 or its link) and tak reads its summary and description as
+#      the agent's prompt (set JIRA_URL, JIRA_EMAIL and JIRA_API_TOKEN, or JIRA_PAT; tak never
+#      stores them), or just describe the requirement.
+#   2) Same as `tak publish` below.
+tak publish --path ~/code/orders-api   # push a feature branch and open a PR, after checking: not on main,
+                                       # nothing uncommitted, git identity, gh installed and signed in
+                                       # (starts `gh auth login` if not; tak never sees your password),
+                                       # remote reachable. No remote: creates a private repo (repo gate).
 tak test                    # detects Maven, Gradle, npm, Go, Python, Rust or Make and runs the tests
 tak change pr --base main --title "Add retry to payment client"   # runs the tests first; refuses if they fail
 tak change merge 7          # checks must be green; stops at the merge gate

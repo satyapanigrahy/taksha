@@ -71,6 +71,7 @@ case "$1 $2" in
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
   "api user")  if [ -n "$FAKE_GH_LOGIN" ]; then echo "$FAKE_GH_LOGIN"; elif [ -f "$FAKE_GH_LOG.signedin" ]; then echo signed-in-user; fi ;;
+  "api repos/"*) [ -n "$FAKE_GH_REPO_EXISTS" ] || exit 1 ;;
   "auth login") touch "$FAKE_GH_LOG.signedin" ;;
   "run view")  printf 'build\tTests run: 3, Failures: 1, Errors: 0\nbuild\t--- FAIL: TestAdd\n' ;;
 esac
@@ -99,6 +100,7 @@ func newEnv(t *testing.T) *env {
 		"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
 		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=", "TAKSHA_NO_UPDATE_CHECK=1",
+		"JIRA_URL=", "JIRA_EMAIL=", "JIRA_API_TOKEN=", "JIRA_PAT=",
 	)
 	return e
 }
@@ -661,7 +663,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	e := newEnv(t)
 	repo := e.remote("orders")
 	// existing, repo, default base, description, ticket, accept suggested branch, go ahead
-	r := e.takIn("", "2\n"+repo+"\n\nAdd retry\n\nPAY-42\n\ny\n", "start")
+	r := e.takIn("", "2\n"+repo+"\n\nPAY-42\nAdd retry\n\n\ny\n", "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "New branch name (suggested, Enter to accept) [feature/pay-42-add-retry]", "== Gate: branch ==")
 	if exists(e, "orders") {
@@ -669,7 +671,7 @@ func TestStartExistingServiceStopsAtGateThenApproves(t *testing.T) {
 	}
 	r = e.tak("", "approve")
 	wantCode(t, r, 3)
-	wantOut(t, r, "== Gate: code ==", "Prompt: Add retry")
+	wantOut(t, r, "== Gate: code ==", "Prompt: PAY-42: Add retry")
 	r = e.tak("", "approve")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Committed the agent's work")
@@ -804,7 +806,7 @@ func TestStartInTerminalAsksAtEachGate(t *testing.T) {
 	}
 	repo := e.remote("orders")
 	// existing, repo, base, prompt, ticket, branch, go ahead, then y at the branch, code and pr gates
-	input := "2\n" + repo + "\n\nAdd retry\n\n\n\ny\ny\ny\ny\n"
+	input := "2\n" + repo + "\n\n\nAdd retry\n\n\ny\ny\ny\ny\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
 	wantOut(t, r, "== Gate: branch ==", "== Gate: code ==", "Committed the agent's work", "== Gate: pr ==", "Posted Taksha's review")
 	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/add-retry --title Add retry") {
@@ -938,7 +940,7 @@ func TestStartNewSuggestsNameFromPrompt(t *testing.T) {
 func TestStartExistingSuggestsShortBranchFromLongPrompt(t *testing.T) {
 	e := newEnv(t)
 	repo := e.remote("orders")
-	r := e.takIn("", "2\n"+repo+"\n\nAdd an endpoint that returns the list of employees in a department with paging\n\n\n\ny\n", "start")
+	r := e.takIn("", "2\n"+repo+"\n\n\nAdd an endpoint that returns the list of employees in a department with paging\n\n\ny\n", "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "[feature/add-endpoint-returns-list-employees]", "== Gate: branch ==")
 }
@@ -1348,7 +1350,7 @@ func TestChangeStartInALocalFolder(t *testing.T) {
 	r = e.tak("", "approve")
 	wantCode(t, r, 0)
 	wantOut(t, r, "Committed the agent's work on feature/notes", "Tests passed", "is not on GitHub yet",
-		"tak new calc --dir "+filepath.Join(e.root, "work"))
+		"tak publish --path "+filepath.Join(e.root, "work/calc"))
 	if got := e.git("work/calc", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/notes" || !exists(e, "work/calc/AGENT_NOTES.md") {
 		t.Fatalf("branch %q, agent change missing", got)
 	}
@@ -1365,7 +1367,7 @@ func TestStartFindsAnExistingServiceByName(t *testing.T) {
 	e.vars = append(e.vars, home...)
 	// existing, name, search home (Enter), use it, base (Enter = current branch),
 	// no prompt, ticket, accept branch, go ahead
-	r := e.takIn("", "2\nemployee-service\n\ny\n\n\nEMP-7\n\ny\n", "start")
+	r := e.takIn("", "2\nemployee-service\n\ny\n1\n\nEMP-7\n\n\ny\n", "start")
 	wantCode(t, r, 3)
 	dir := filepath.Join(e.root, "home/code/employee-service")
 	wantOut(t, r, "only reads folder names", "Searching your home folder", "Found "+dir+". Use it?",
@@ -1385,7 +1387,7 @@ func TestStartFindsAnExistingServiceByName(t *testing.T) {
 	wantOut(t, r, "Not in your home folder", "Search everywhere? (y/n)", "give the service's folder path")
 }
 
-func TestStartOffersToPublishALocalServiceAndSignsIn(t *testing.T) {
+func TestStartPushesALocalBranchAndSignsIn(t *testing.T) {
 	e := newEnv(t)
 	if runtime.GOOS != "linux" {
 		t.Skip("uses util-linux script for a pseudo-terminal")
@@ -1398,19 +1400,74 @@ func TestStartOffersToPublishALocalServiceAndSignsIn(t *testing.T) {
 	e.git("svc", "switch", "-q", "-c", "feature/scaffold-svc")
 	must(t, os.WriteFile(filepath.Join(e.root, "svc", "README.md"), []byte("# svc\n"), 0o644))
 	e.git("svc", "add", ".")
-	e.git("svc", "commit", "-q", "-m", "scaffold")
+	e.git("svc", "commit", "-q", "-m", "Scaffold svc")
 	dir := filepath.Join(e.root, "svc")
-	// existing, folder, base, no prompt, ticket, branch, go ahead, y branch gate,
-	// y publish, (gh sign-in), Enter for the account, y repo gate, y pr gate
-	input := "2\n" + dir + "\n\n\nSVC-1\n\ny\ny\ny\n\ny\ny\n"
+	// existing, folder, 2 = push to GitHub, go ahead, (gh sign-in), Enter for
+	// the account, y repo gate, y pr gate
+	input := "2\n" + dir + "\n2\ny\n\ny\ny\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
-	wantOut(t, r, "svc is not on GitHub yet", "Publish it now", "not signed in to GitHub", "tak never sees your password",
-		"Signed in to GitHub as signed-in-user", "== Gate: repo ==", "== Gate: pr ==")
+	wantOut(t, r, "What do you want to do with svc?", "Push my branch (feature/scaffold-svc) to GitHub",
+		"Command: tak publish --path "+dir, "ok  on feature branch feature/scaffold-svc", "ok  nothing uncommitted",
+		"not signed in to GitHub", "tak never sees your password", "ok  signed in to GitHub as signed-in-user",
+		"github.com/signed-in-user/svc is free", "== Gate: repo ==", "== Gate: pr ==")
 	calls := e.ghCalls()
-	for _, want := range []string{"auth login", "repo create signed-in-user/svc --private", "pr create --base main --head feature/svc-1"} {
+	for _, want := range []string{"auth login", "repo create signed-in-user/svc --private", "pr create --base main --head feature/scaffold-svc --title Scaffold svc"} {
 		if !strings.Contains(calls, want) {
 			t.Fatalf("gh calls lack %q:\n%s\n%s", want, calls, r.out)
 		}
+	}
+	if e.agentRuns() != 0 {
+		t.Fatal("pushing must not run the coding agent")
+	}
+}
+
+func TestPublishChecksBeforePushing(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("svc", "main", map[string]string{"README.md": "x"})
+	r := e.tak("", "publish", "--path", "svc")
+	if r.code == 0 || !strings.Contains(r.out, "you are on main") {
+		t.Fatalf("main must be refused: %s", r.out)
+	}
+	e.git("svc", "switch", "-q", "-c", "feature/x")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "new.txt"), []byte("wip"), 0o644))
+	r = e.tak("", "publish", "--path", "svc")
+	if r.code == 0 || !strings.Contains(r.out, "1 file(s) have uncommitted changes") {
+		t.Fatalf("dirty tree must be refused: %s", r.out)
+	}
+	e.git("svc", "add", ".")
+	e.git("svc", "commit", "-q", "-m", "Add new")
+	r = e.tak("", "publish", "--path", "svc")
+	if r.code == 0 || !strings.Contains(r.out, "not signed in to GitHub") || !strings.Contains(r.out, "gh auth login") {
+		t.Fatalf("signed-out must be explained: %s", r.out)
+	}
+	r = e.takWith("", []string{"FAKE_GH_LOGIN=octo", "FAKE_GH_REPO_EXISTS=1"}, "publish", "--path", "svc")
+	if r.code == 0 || !strings.Contains(r.out, "github.com/octo/svc already exists") {
+		t.Fatalf("taken name must be refused: %s", r.out)
+	}
+	if strings.Contains(e.ghCalls(), "repo create") || strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatalf("nothing may be created: %s", e.ghCalls())
+	}
+}
+
+func TestPublishBranchOfAClonedRepoOpensPR(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/notes")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "Add notes")
+	login := []string{"FAKE_GH_LOGIN=octo"}
+	r := e.takWith("", login, "publish", "--path", "calc")
+	wantCode(t, r, 3)
+	wantOut(t, r, "ok  remote reachable", "Tests passed", "== Gate: pr ==")
+	if strings.Contains(e.ghCalls(), "repo create") {
+		t.Fatal("an existing remote needs no new repo")
+	}
+	r = e.takWith("calc", login, "approve")
+	wantCode(t, r, 0)
+	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/notes --title Add notes") {
+		t.Fatalf("PR not opened: %s\n%s", e.ghCalls(), r.out)
 	}
 }
 
@@ -1423,7 +1480,7 @@ func TestStartPublishNoPushesNothing(t *testing.T) {
 		t.Skip("script not installed")
 	}
 	e.localRepo("svc", "feature/scaffold-svc", map[string]string{"README.md": "x"})
-	input := "2\n" + filepath.Join(e.root, "svc") + "\n\n\nSVC-2\n\ny\ny\nn\n"
+	input := "2\n" + filepath.Join(e.root, "svc") + "\n1\n\nSVC-2\n\n\ny\ny\nn\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
 	wantOut(t, r, "Publish it now", "Nothing was pushed")
 	if strings.Contains(e.ghCalls(), "repo create") || strings.Contains(e.ghCalls(), "auth login") {
@@ -1479,4 +1536,26 @@ func TestUpdateInstallsTheLatestReleaseFromGitHub(t *testing.T) {
 	wantOut(t, r, "Downloading tak 9.9.9 from GitHub", "Updated "+bin)
 	r = e.run("", nil, bin, "version")
 	wantOut(t, r, "tak 9.9.9")
+}
+
+func TestStartReadsTheJiraTicketAsThePrompt(t *testing.T) {
+	e := newEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "me@example.com" || p != "tok" || r.URL.Path != "/rest/api/2/issue/EMP-7" {
+			w.WriteHeader(404)
+			return
+		}
+		w.Write([]byte(`{"fields":{"summary":"Add search by department","description":"GET /employees?department=x returns a page"}}`))
+	}))
+	defer srv.Close()
+	e.vars = append(e.vars, "JIRA_URL="+srv.URL, "JIRA_EMAIL=me@example.com", "JIRA_API_TOKEN=tok")
+	repo := e.remote("orders")
+	// existing, repo, base, ticket, nothing to add, agent, branch, go ahead
+	r := e.takIn("", "2\n"+repo+"\n\nemp-7\n\n\n\ny\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "EMP-7: Add search by department", "[feature/emp-7-add-search-department]",
+		"Implement Jira EMP-7: Add search by department. Details from the ticket: GET /employees?department=x", "== Gate: branch ==")
+	if strings.Contains(r.out, "tok") {
+		t.Fatal("the Jira token must never be printed")
+	}
 }
