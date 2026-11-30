@@ -23,15 +23,15 @@ import (
 // cmdStart asks what you want to do, shows the plan, then runs the matching
 // command. Gates still apply: nothing changes until `tak approve`.
 func cmdStart(in *bufio.Reader, out io.Writer) error {
-	a := asker{in: in, out: out}
+	a := asker{in: in, out: out, mem: &memory{}}
 	if interactive() {
 		// A person is typing: answer each gate here instead of `tak approve`.
 		terminalPrompt = func(r gate.Request) (bool, error) {
 			if r.Confirm != "" {
-				typed, err := a.ask(fmt.Sprintf("Type %q to confirm", r.Confirm), "")
+				typed, err := a.confirm(fmt.Sprintf("Type %q to confirm", r.Confirm), "")
 				return typed == r.Confirm, err
 			}
-			ans, err := a.ask("Approve this step? (y/n)", "")
+			ans, err := a.confirm("Approve this step? (y/n)", "")
 			return strings.HasPrefix(strings.ToLower(ans), "y"), err
 		}
 		defer func() { terminalPrompt = nil }()
@@ -39,22 +39,45 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	var args, plan, then []string
 	resumed := false
 	if last, ok := loadLastStart(); ok {
-		fmt.Fprintf(out, "Last time (%s) this did not finish:\n  tak %s\n", last.Saved.Local().Format("2 Jan 15:04"), quoteArgs(last.Args))
-		yes, err := a.ask("Continue where you left off? (y/n)", "y")
+		when := last.Saved.Local().Format("2 Jan 15:04")
+		if len(last.Args) > 0 {
+			fmt.Fprintf(out, "Last time (%s) this did not finish:\n  tak %s\n", when, quoteArgs(last.Args))
+		} else {
+			fmt.Fprintf(out, "Last time (%s) you stopped part-way. Your answers so far:\n", when)
+		}
+		for _, q := range last.Order {
+			fmt.Fprintf(out, "  %s: %s\n", q, short(last.Answers[q]))
+		}
+		pick, err := a.confirm("Continue where you left off? (y = continue, e = change answers, n = start over)", "y")
 		if err != nil {
 			return err
 		}
-		if strings.HasPrefix(strings.ToLower(yes), "y") {
-			args, plan, then, resumed = last.Args, last.Plan, last.Then, true
-		} else {
+		switch strings.ToLower(pick)[:1] {
+		case "y":
+			a.mem.load(last, true)
+			if len(last.Args) > 0 {
+				args, plan, then, resumed = last.Args, last.Plan, last.Then, true
+				a.mem.answers, a.mem.order = last.Answers, last.Order
+			}
+		case "e":
+			a.mem.load(last, false) // every question again, with your last answer as the default
+		default:
 			clearLastStart()
 		}
 	}
 	if !resumed {
-		fmt.Fprintln(out, "Taksha: what are we working on?")
-		fmt.Fprintln(out, "  1) A new service")
-		fmt.Fprintln(out, "  2) An existing service")
+		if _, saved := a.mem.saved["Choose 1 or 2"]; !(saved && a.mem.reuse) {
+			fmt.Fprintln(out, "Taksha: what are we working on?")
+			fmt.Fprintln(out, "  1) A new service")
+			fmt.Fprintln(out, "  2) An existing service")
+		}
 		choice, err := a.ask("Choose 1 or 2", "")
+		if err != nil {
+			return err
+		}
+		if choice != "1" && choice != "2" && choice != "new" && choice != "existing" {
+			a.mem.forget("Choose 1 or 2")
+		}
 		if err != nil {
 			return err
 		}
@@ -67,6 +90,9 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 			return fmt.Errorf("please choose 1 or 2, not %q", choice)
 		}
 		if err != nil {
+			if len(a.mem.answers) > 0 {
+				fmt.Fprintln(out, "\nYour answers so far are saved. Run `tak` again here to continue from this question.")
+			}
 			return err
 		}
 	}
@@ -76,7 +102,7 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		fmt.Fprintf(out, "  %d. %s\n", i+1, p)
 	}
 	fmt.Fprintln(out, "Command: tak "+quoteArgs(args))
-	ok, err := a.ask("Go ahead? (y/n)", "y")
+	ok, err := a.confirm("Go ahead? (y/n)", "y")
 	if err != nil {
 		return err
 	}
@@ -86,7 +112,8 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		return nil
 	}
 	fmt.Fprintln(out)
-	saveLastStart(lastStart{Args: args, Plan: plan, Then: then})
+	a.mem.run = &lastStart{Args: args, Plan: plan, Then: then}
+	a.mem.save()
 	err = runCLI(args, in, out)
 	if err == nil && then != nil {
 		// The change is coded and tested: go on to the PR from inside the clone.
@@ -104,14 +131,71 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	return err
 }
 
-// lastStart is the guided run saved in .taksha/start.json, so a run that
-// failed part-way (say, the coding agent was not signed in) can continue
-// without answering every question again.
+// lastStart is the guided run saved in .taksha/start.json: every answer as
+// it is typed, then the command it builds. A run that stops part-way (the
+// window was closed, the coding agent was not signed in) continues from the
+// same spot without answering every question again.
 type lastStart struct {
-	Args  []string  `json:"args"`
-	Plan  []string  `json:"plan"`
-	Then  []string  `json:"then,omitempty"`
-	Saved time.Time `json:"saved"`
+	Answers map[string]string `json:"answers,omitempty"`
+	Order   []string          `json:"order,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Plan    []string          `json:"plan,omitempty"`
+	Then    []string          `json:"then,omitempty"`
+	Saved   time.Time         `json:"saved"`
+}
+
+// memory records the answers of this guided run and replays the last one's.
+type memory struct {
+	saved   map[string]string // answers from the run being continued
+	reuse   bool              // true: use saved answers without asking
+	answers map[string]string
+	order   []string
+	run     *lastStart // the command, once the person said "go ahead"
+}
+
+func (m *memory) load(l lastStart, reuse bool) {
+	m.saved, m.reuse = l.Answers, reuse
+}
+
+func (m *memory) keep(q, v string) {
+	if m.answers == nil {
+		m.answers = map[string]string{}
+	}
+	if _, seen := m.answers[q]; !seen {
+		m.order = append(m.order, q)
+	}
+	m.answers[q] = v
+	m.save()
+}
+
+func (m *memory) forget(q string) {
+	delete(m.answers, q)
+	for i, k := range m.order {
+		if k == q {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			break
+		}
+	}
+	m.save()
+}
+
+func (m *memory) save() {
+	l := lastStart{Answers: m.answers, Order: m.order}
+	if m.run != nil {
+		l.Args, l.Plan, l.Then = m.run.Args, m.run.Plan, m.run.Then
+	}
+	saveLastStart(l)
+}
+
+func short(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if s == "" {
+		return "(empty)"
+	}
+	if len(s) > 70 {
+		return s[:67] + "..."
+	}
+	return s
 }
 
 var lastStartPath string // absolute, set on first use: runs may chdir
@@ -127,7 +211,7 @@ func startFile() string {
 func loadLastStart() (lastStart, bool) {
 	var l lastStart
 	b, err := os.ReadFile(startFile())
-	if err != nil || json.Unmarshal(b, &l) != nil || len(l.Args) == 0 || time.Since(l.Saved) > 7*24*time.Hour {
+	if err != nil || json.Unmarshal(b, &l) != nil || (len(l.Args) == 0 && len(l.Answers) == 0) || time.Since(l.Saved) > 7*24*time.Hour {
 		return l, false
 	}
 	return l, true
@@ -332,10 +416,33 @@ func contains(list []string, s string) bool {
 type asker struct {
 	in  *bufio.Reader
 	out io.Writer
+	mem *memory // nil: answers are not saved
 }
 
-// ask prints a question, reads one line and returns def when it is empty.
+// ask asks one of the guided questions. The answer is saved at once, so a
+// later `tak` can continue from here; when continuing, a saved answer is
+// reused (or offered as the default when the person chose to change answers).
 func (a asker) ask(q, def string) (string, error) {
+	if a.mem != nil {
+		if v, ok := a.mem.saved[q]; ok {
+			if a.mem.reuse {
+				fmt.Fprintf(a.out, "%s: %s (saved)\n", q, short(v))
+				a.mem.keep(q, v)
+				return v, nil
+			}
+			def = v
+		}
+	}
+	v, err := a.confirm(q, def)
+	if err == nil && a.mem != nil {
+		a.mem.keep(q, v)
+	}
+	return v, err
+}
+
+// confirm prints a question, reads one line and returns def when it is empty.
+// Its answer is never saved or replayed: approvals are asked every time.
+func (a asker) confirm(q, def string) (string, error) {
 	if def != "" {
 		fmt.Fprintf(a.out, "%s [%s]: ", q, def)
 	} else {
