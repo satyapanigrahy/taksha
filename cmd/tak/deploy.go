@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/satyapanigrahy/taksha/internal/audit"
@@ -21,24 +22,65 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/run"
 )
 
-const awsHelp = "install the AWS CLI (https://aws.amazon.com/cli/) and sign in with `aws configure` or `aws sso login`"
+const (
+	awsHelp   = "install the AWS CLI (https://aws.amazon.com/cli/) and sign in with `aws configure` or `aws sso login`"
+	azureHelp = "install the Azure CLI (https://aka.ms/azcli) and sign in with `az login`"
+	gcpHelp   = "install the gcloud CLI (https://cloud.google.com/sdk/docs/install), then run `gcloud auth login`, `gcloud auth application-default login` and `gcloud config set project <id>`"
+)
 
-// cloudSetup checks the tools and sign-in for cloud and returns the account.
-func cloudSetup(cloud string, r *run.Runner) (string, error) {
-	if cloud != "aws" {
-		return "", fmt.Errorf("cloud %q is not supported yet; today tak deploys to aws (Azure and GCP are next)", cloud)
+// target is a cloud plus the signed-in account Taksha deploys into.
+type target struct {
+	deploy.Cloud
+	Account string   // "AWS account 1234", "Azure subscription ...", "GCP project ..."
+	Extra   []string // Terraform vars the cloud needs, e.g. "project=my-proj"
+}
+
+// cloudSetup checks the tools and sign-in for cloud and returns where it deploys.
+func cloudSetup(cloud string, r *run.Runner) (target, error) {
+	c, ok := deploy.Lookup(cloud)
+	if !ok {
+		return target{}, fmt.Errorf("cloud %q is not supported; choose one of %s", cloud, strings.Join(deploy.Clouds, ", "))
 	}
 	if err := run.Need("terraform"); err != nil {
-		return "", errors.New("terraform is not installed: https://developer.hashicorp.com/terraform/install")
+		return target{}, errors.New("terraform is not installed: https://developer.hashicorp.com/terraform/install")
 	}
-	if err := run.Need("aws"); err != nil {
-		return "", errors.New("the AWS CLI is not installed: " + awsHelp)
+	t := target{Cloud: c}
+	switch c.Name {
+	case "aws":
+		if err := run.Need("aws"); err != nil {
+			return t, errors.New("the AWS CLI is not installed: " + awsHelp)
+		}
+		acct, err := r.Output("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
+		if err != nil || acct == "" {
+			return t, errors.New("the AWS CLI is not signed in: " + awsHelp)
+		}
+		t.Account = "AWS account " + acct
+	case "azure":
+		if err := run.Need("az"); err != nil {
+			return t, errors.New("the Azure CLI is not installed: " + azureHelp)
+		}
+		sub, err := r.Output("az", "account", "show", "--query", "id", "-o", "tsv")
+		if err != nil || sub == "" {
+			return t, errors.New("the Azure CLI is not signed in: " + azureHelp)
+		}
+		t.Account = "Azure subscription " + sub
+		t.Extra = []string{"subscription_id=" + sub}
+	case "gcp":
+		if err := run.Need("gcloud"); err != nil {
+			return t, errors.New("the gcloud CLI is not installed: " + gcpHelp)
+		}
+		proj, err := r.Output("gcloud", "config", "get-value", "project")
+		if err != nil || proj == "" || proj == "(unset)" {
+			return t, errors.New("no GCP project is set: " + gcpHelp)
+		}
+		// Terraform signs in with application default credentials, not gcloud's own.
+		if _, err := r.Output("gcloud", "auth", "application-default", "print-access-token"); err != nil {
+			return t, errors.New("Terraform cannot sign in to GCP yet: run `gcloud auth application-default login`")
+		}
+		t.Account = "GCP project " + proj
+		t.Extra = []string{"project=" + proj}
 	}
-	acct, err := r.Output("aws", "sts", "get-caller-identity", "--query", "Account", "--output", "text")
-	if err != nil || acct == "" {
-		return "", errors.New("the AWS CLI is not signed in: " + awsHelp)
-	}
-	return acct, nil
+	return t, nil
 }
 
 func fileHash(path string) (string, error) {
@@ -68,14 +110,14 @@ func cmdDeploy(args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	var c common
 	c.register(fs)
-	cloud := fs.String("cloud", "aws", "where to deploy: aws (azure and gcp are next)")
+	cloud := fs.String("cloud", "aws", "where to deploy: aws (ECS Fargate), azure (Container Apps) or gcp (Cloud Run)")
 	name := fs.String("name", "", "service name (default: this folder's name)")
 	image := fs.String("image", "", "container image (default: ghcr.io/<owner>/<repo>:latest from the GitHub remote)")
-	region := fs.String("region", "us-east-1", "cloud region")
+	region := fs.String("region", "", "cloud region (default us-east-1, eastus or us-central1)")
 	port := fs.Int("port", 0, "port the container listens on (default: Dockerfile EXPOSE, else 8080)")
-	cpu := fs.Int("cpu", 256, "Fargate CPU units (256 = 0.25 vCPU)")
-	memory := fs.Int("memory", 512, "Fargate memory in MiB")
-	budget := fs.String("budget-email", "", "email for a monthly AWS budget alert at $10 (optional)")
+	cpu := fs.Int("cpu", 256, "CPU units (256 = 0.25 vCPU; Cloud Run always uses 1, billed only while serving)")
+	memory := fs.Int("memory", 512, "memory in MiB")
+	budget := fs.String("budget-email", "", "email for a monthly AWS budget alert at $10 (optional, AWS only)")
 	health := fs.String("health-path", "", "path to check after deploy (default /actuator/health for Java, else /)")
 	noSmoke := fs.Bool("no-smoke", false, "skip the check that the service answers")
 	pos, err := parse(fs, args)
@@ -83,19 +125,27 @@ func cmdDeploy(args []string, out io.Writer) error {
 		return err
 	}
 	if len(pos) > 0 {
-		return errors.New("usage: tak deploy [--cloud aws] [--name <service>] [--image <image>] [--region us-east-1]")
+		return errors.New("usage: tak deploy [--cloud aws|azure|gcp] [--name <service>] [--image <image>] [--region <region>]")
 	}
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
 	}
 	r := &run.Runner{Dir: dir, Out: out}
-	acct, err := cloudSetup(*cloud, r)
+	tg, err := cloudSetup(*cloud, r)
 	if err != nil {
 		return err
 	}
+	*cloud = tg.Name
+	if *region == "" {
+		*region = tg.Region
+	}
+	if *budget != "" && tg.Name != "aws" {
+		fmt.Fprintf(out, "Note: --budget-email is for AWS only; set a budget for %s in its console.\n", tg.Label)
+		*budget = ""
+	}
 
-	o := deploy.Options{Region: *region, CPU: *cpu, Memory: *memory, BudgetEmail: *budget, Port: *port}
+	o := deploy.Options{Region: *region, CPU: *cpu, Memory: *memory, BudgetEmail: *budget, Port: *port, Extra: tg.Extra}
 	o.Service = deploy.ServiceName(*name)
 	if o.Service == "" {
 		o.Service = deploy.ServiceName(filepath.Base(dir))
@@ -179,9 +229,9 @@ func cmdDeploy(args []string, out io.Writer) error {
 		_ = os.Remove(planPath)
 	} else {
 		details := []string{
-			fmt.Sprintf("AWS account %s, region %s", acct, o.Region),
+			fmt.Sprintf("%s, region %s, on %s", tg.Account, o.Region, tg.Runtime),
 			fmt.Sprintf("image %s on port %d, %d CPU units / %d MiB", o.Image, o.Port, o.CPU, o.Memory),
-			fmt.Sprintf("about $%.0f a month while it runs (Fargate + public IP, us-east-1 prices; logs extra)", deploy.MonthlyCostUSD(o.CPU, o.Memory)),
+			tg.CostNote(o.CPU, o.Memory),
 			"plan: " + sum.String(),
 		}
 		for i, res := range sum.Resources {
@@ -194,7 +244,7 @@ func cmdDeploy(args []string, out io.Writer) error {
 		details = append(details, "stop paying any time with `tak destroy`")
 		if err := g.Ask(gate.Request{
 			Step:    "apply",
-			Title:   fmt.Sprintf("Deploy %s to AWS (%s): %s", o.Service, o.Region, sum.String()),
+			Title:   fmt.Sprintf("Deploy %s to %s (%s): %s", o.Service, tg.Label, o.Region, sum.String()),
 			Ref:     ref,
 			Details: details,
 		}); err != nil {
@@ -209,7 +259,10 @@ func cmdDeploy(args []string, out io.Writer) error {
 	if *noSmoke {
 		return nil
 	}
-	return smokeAWS(tf, out, *health)
+	if tg.Name == "aws" {
+		return smokeAWS(tf, out, *health)
+	}
+	return smokeURL(tf, out, tg, *health)
 }
 
 // tfOutputs reads `terraform output -json` as plain strings.
@@ -284,15 +337,47 @@ func smokeAWS(tf *run.Runner, out io.Writer, path string) error {
 		port = "8080"
 	}
 	url := "http://" + ip + ":" + port + path
+	hint := fmt.Sprintf("aws logs tail %s --since 10m --region %s", logs, region)
+	if err := checkLive(out, url, hint, deadline, step); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "The IP changes when the task restarts. Stop paying with `tak destroy`.")
+	return nil
+}
+
+// smokeURL checks the HTTPS address Azure Container Apps or Cloud Run gives
+// the service. The first request may wait for a cold start from zero.
+func smokeURL(tf *run.Runner, out io.Writer, tg target, path string) error {
+	o, err := tfOutputs(tf)
+	if err != nil {
+		return err
+	}
+	base := strings.TrimSuffix(o["url"], "/")
+	if base == "" {
+		return errors.New("terraform outputs lack url; was the deploy applied?")
+	}
+	hint := fmt.Sprintf("gcloud run services logs read %s --region %s --limit 50", o["service_name"], o["region"])
+	if tg.Name == "azure" {
+		hint = fmt.Sprintf("az containerapp logs show -n %s -g %s --tail 50", o["service_name"], o["resource_group"])
+	}
+	total, step := waitBudget()
+	if err := checkLive(out, base+path, hint, time.Now().Add(total), step); err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "It scales to zero when idle, so the first request after a pause is slower. Stop it with `tak destroy --cloud %s`.\n", tg.Name)
+	return nil
+}
+
+// checkLive polls url until it answers below 400 or the deadline passes.
+func checkLive(out io.Writer, url, logHint string, deadline time.Time, step time.Duration) error {
 	fmt.Fprintf(out, "Checking %s ...\n", url)
-	client := &http.Client{Timeout: 5 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second}
 	for {
 		resp, err := client.Get(url)
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode < 400 {
 				fmt.Fprintf(out, "Live: %s answered %d.\n", url, resp.StatusCode)
-				fmt.Fprintln(out, "The IP changes when the task restarts. Stop paying with `tak destroy`.")
 				return nil
 			}
 		}
@@ -301,7 +386,7 @@ func smokeAWS(tf *run.Runner, out io.Writer, path string) error {
 			if err == nil {
 				status = resp.Status
 			}
-			return fmt.Errorf("%s gave %s; see the logs: aws logs tail %s --since 10m --region %s", url, status, logs, region)
+			return fmt.Errorf("%s gave %s; see the logs: %s", url, status, logHint)
 		}
 		time.Sleep(step)
 	}
@@ -315,7 +400,7 @@ func cmdDestroy(args []string, out io.Writer) error {
 	fs.SetOutput(out)
 	var c common
 	c.register(fs)
-	cloud := fs.String("cloud", "aws", "which deployment to remove")
+	cloud := fs.String("cloud", "aws", "which deployment to remove: aws, azure or gcp")
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
@@ -324,10 +409,11 @@ func cmdDestroy(args []string, out io.Writer) error {
 		return err
 	}
 	r := &run.Runner{Dir: dir, Out: out}
-	acct, err := cloudSetup(*cloud, r)
+	tg, err := cloudSetup(*cloud, r)
 	if err != nil {
 		return err
 	}
+	*cloud = tg.Name
 	tfDir := deploy.Dir(dir, *cloud)
 	tf := &run.Runner{Dir: tfDir, Out: out, DryRun: c.dryRun}
 	o, err := tfOutputs(&run.Runner{Dir: tfDir, Out: out})
@@ -351,7 +437,7 @@ func cmdDestroy(args []string, out io.Writer) error {
 		}
 	}
 	if ref == "" {
-		vars := deploy.Options{Service: o["service_name"], Image: o["image"], Region: o["region"]}
+		vars := deploy.Options{Service: o["service_name"], Image: o["image"], Region: o["region"], Extra: tg.Extra}
 		vars.Port, _ = strconv.Atoi(o["port"])
 		vars.CPU, vars.Memory = 256, 512
 		planArgs := append([]string{"plan", "-destroy", "-input=false", "-out=" + planPath}, vars.Vars()...)
@@ -368,14 +454,14 @@ func cmdDestroy(args []string, out io.Writer) error {
 			return err
 		}
 	}
-	details := []string{fmt.Sprintf("AWS account %s, region %s", acct, o["region"]), "plan: " + sum.String()}
+	details := []string{fmt.Sprintf("%s, region %s", tg.Account, o["region"]), "plan: " + sum.String()}
 	for _, res := range sum.Resources {
 		details = append(details, "  "+res)
 	}
 	details = append(details, "type the service name at `tak approve` to confirm")
 	if err := g.Ask(gate.Request{
 		Step:    "destroy",
-		Title:   fmt.Sprintf("Destroy %s on AWS (%s): %d resource(s)", o["service_name"], o["region"], sum.Destroy),
+		Title:   fmt.Sprintf("Destroy %s on %s (%s): %d resource(s)", o["service_name"], tg.Label, o["region"], sum.Destroy),
 		Ref:     ref,
 		Details: details,
 		Confirm: o["service_name"],
@@ -386,6 +472,6 @@ func cmdDestroy(args []string, out io.Writer) error {
 		return err
 	}
 	_ = os.Remove(planPath)
-	fmt.Fprintf(out, "\nDestroyed %s. Nothing is left running for it on AWS.\n", o["service_name"])
+	fmt.Fprintf(out, "\nDestroyed %s. Nothing is left running for it on %s.\n", o["service_name"], tg.Label)
 	return nil
 }
