@@ -60,6 +60,7 @@ Usage:
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
   tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
+  tak update [--check] [--version v0.3.5]   install the latest release from GitHub over this tak
   tak version
 
 Gated steps (branch, code, repo, pr, merge, apply, destroy) never act on the first run.
@@ -120,6 +121,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 	case "version":
 		fmt.Fprintln(out, "tak", version)
 		return nil
+	case "update":
+		return cmdUpdate(args[1:], out)
 	default:
 		return fmt.Errorf("unknown command %q\n\n%s", args[0], usage)
 	}

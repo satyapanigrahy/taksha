@@ -30,6 +30,13 @@ try {
 
     Expand-Archive (Join-Path $tmp $asset) -DestinationPath (Join-Path $tmp 'x') -Force
     $dir = if ($env:TAK_INSTALL_DIR) { $env:TAK_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\tak' }
+    # An older tak already on PATH (for example from go install) would keep
+    # running instead of this one: replace it where it is.
+    $existing = Get-Command tak.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $env:TAK_INSTALL_DIR -and $existing -and $existing.Source -notmatch '\\WinGet\\') {
+        $dir = Split-Path $existing.Source
+        Write-Host "Replacing the tak already on your PATH: $($existing.Source)"
+    }
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Copy-Item (Join-Path $tmp 'x\tak.exe') (Join-Path $dir 'tak.exe') -Force
     Write-Host "Installed tak to $dir\tak.exe"

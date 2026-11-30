@@ -4,7 +4,11 @@
 package e2e
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -93,7 +97,7 @@ func newEnv(t *testing.T) *env {
 		"TAKSHA_AGENT=fake-agent",
 		"GIT_AUTHOR_NAME=e2e", "GIT_AUTHOR_EMAIL=e2e@example.com",
 		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
-		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=",
+		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=", "TAKSHA_NO_UPDATE_CHECK=1",
 	)
 	return e
 }
@@ -1424,4 +1428,53 @@ func TestStartPublishNoPushesNothing(t *testing.T) {
 	if strings.Contains(e.ghCalls(), "repo create") || strings.Contains(e.ghCalls(), "auth login") {
 		t.Fatalf("no must push nothing: %s", e.ghCalls())
 	}
+}
+
+func TestUpdateInstallsTheLatestReleaseFromGitHub(t *testing.T) {
+	e := newEnv(t)
+	// A fake release, laid out like GitHub's: /latest redirects to the tag,
+	// files under /download/<tag>/.
+	newTak := []byte("#!/bin/sh\necho tak 9.9.9\n")
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	must(t, tw.WriteHeader(&tar.Header{Name: "tak", Mode: 0o755, Size: int64(len(newTak)), Typeflag: tar.TypeReg}))
+	tw.Write(newTak)
+	tw.Close()
+	gz.Close()
+	archive := buf.Bytes()
+	asset := fmt.Sprintf("tak_%s_%s.tar.gz", runtime.GOOS, runtime.GOARCH)
+	sum := sha256.Sum256(archive)
+	good := hex.EncodeToString(sum[:])
+	sums := good
+	mux := http.NewServeMux()
+	mux.HandleFunc("/rel/latest", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/rel/tag/v9.9.9", http.StatusFound) })
+	mux.HandleFunc("/rel/download/v9.9.9/checksums.txt", func(w http.ResponseWriter, r *http.Request) { fmt.Fprintf(w, "%s  %s\n", sums, asset) })
+	mux.HandleFunc("/rel/download/v9.9.9/"+asset, func(w http.ResponseWriter, r *http.Request) { w.Write(archive) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	bin := filepath.Join(e.root, "bin2", "tak")
+	e.mkdir("bin2")
+	b, err := os.ReadFile(takBin)
+	must(t, err)
+	must(t, os.WriteFile(bin, b, 0o755))
+	url := []string{"TAK_DOWNLOAD_URL=" + srv.URL + "/rel"}
+
+	r := e.run("", url, bin, "update", "--check")
+	wantCode(t, r, 0)
+	wantOut(t, r, "tak 9.9.9 is available")
+
+	sums = strings.Repeat("0", 64) // a tampered download is refused
+	r = e.run("", url, bin, "update")
+	if r.code == 0 || !strings.Contains(r.out, "checksum mismatch") {
+		t.Fatalf("tampered release installed: %d %s", r.code, r.out)
+	}
+	sums = good
+
+	r = e.run("", url, bin, "update")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Downloading tak 9.9.9 from GitHub", "Updated "+bin)
+	r = e.run("", nil, bin, "version")
+	wantOut(t, r, "tak 9.9.9")
 }
