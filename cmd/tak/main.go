@@ -706,6 +706,7 @@ func cmdStatus(out io.Writer) error {
 }
 
 func cmdDoctor(out io.Writer) error {
+	findTool("gh") // installed in a terminal opened earlier: still found
 	dir, err := os.Getwd()
 	if err != nil {
 		return err
