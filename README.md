@@ -63,6 +63,7 @@ go install github.com/satyapanigrahy/taksha/cmd/tak@latest
 tak update
 
 tak doctor                  # checks git, gh sign-in, build tools and cloud CLIs; says how to fix gaps
+                            # full list with install commands: docs/prerequisites.md
 
 # Describe it in plain English. An AI coding agent writes the code on a
 # feature branch, after you approve. Pick the agent with --agent:

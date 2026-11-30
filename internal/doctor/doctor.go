@@ -72,7 +72,7 @@ func Run(e Env) []Check {
 		return true
 	}
 
-	if tool("git", Required, "install git: https://git-scm.com/downloads", "--version") {
+	if tool("git", Required, "install git: https://git-scm.com/downloads (Windows: winget install Git.Git; macOS: brew install git), then open a new terminal", "--version") {
 		name, _ := e.Output("git", "config", "user.name")
 		email, _ := e.Output("git", "config", "user.email")
 		c := Check{Name: "git identity", Level: Required, OK: name != "" && email != ""}
@@ -83,13 +83,13 @@ func Run(e Env) []Check {
 		}
 		cs = append(cs, c)
 	}
-	if tool("gh", Required, "install the GitHub CLI: https://cli.github.com", "--version") {
+	if tool("gh", Required, "install the GitHub CLI: https://cli.github.com (Windows: winget install GitHub.cli; macOS: brew install gh), then open a new terminal", "--version") {
 		_, err := e.Output("gh", "auth", "status")
 		c := Check{Name: "gh sign-in", Level: Required, OK: err == nil}
 		if c.OK {
 			c.Info = "signed in"
 		} else {
-			c.Fix = "run: gh auth login"
+			c.Fix = "run: gh auth login (it opens your browser; tak never sees your password)"
 		}
 		cs = append(cs, c)
 	}
