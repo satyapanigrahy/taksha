@@ -693,6 +693,34 @@ func TestStartContinuesARunThatFailed(t *testing.T) {
 	}
 }
 
+func TestStartRemembersEachAnswer(t *testing.T) {
+	e := newEnv(t)
+	// new, no prompt, name, then the window closes (input ends) at the group question.
+	r := e.takIn("", "1\n\nbilling-api\n", "start")
+	wantCode(t, r, 1)
+	wantOut(t, r, "Your answers so far are saved")
+
+	// Continue: the three answers are reused, only the rest is asked.
+	r = e.takIn("", "y\n\n9090\n\n\n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "you stopped part-way", "Service name", "billing-api",
+		"Choose 1 or 2: 1 (saved)", "billing-api (saved)", "HTTP port [8080]",
+		"Command: tak new billing-api --group com.example --port 9090", "Created billing-api")
+	if strings.Contains(r.out, "what are we working on?") {
+		t.Fatalf("the first question must not be asked again:\n%s", r.out)
+	}
+}
+
+func TestStartContinueCanChangeAnswers(t *testing.T) {
+	e := newEnv(t)
+	r := e.takIn("", "1\n\nbilling-api\n", "start")
+	wantCode(t, r, 1)
+	// e = change answers: every question again, last answer as the default; rename the service.
+	r = e.takIn("", "e\n\n\nledger-api\n\n\n\n\n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Choose 1 or 2 [1]", "[billing-api]", "Created ledger-api")
+}
+
 func TestStartSayNoChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	r := e.takIn("", "1\n\nbilling-api\n\n\n\n\nn\n", "start")
