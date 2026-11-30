@@ -51,9 +51,9 @@ Usage:
   tak change merge <pr-number>
   tak pipeline [--base main] [--only ci,security,release] [--force]   add CI, security scan and image release workflows
   tak pipeline status [--branch <name>]   latest workflow runs, with the log of any failure
-  tak deploy [--cloud aws] [--name <service>] [--image <image>] [--region us-east-1] [--budget-email <you@x>]
+  tak deploy [--cloud aws|azure|gcp] [--name <service>] [--image <image>] [--region <region>] [--budget-email <you@x>]
                       Terraform plan, then the apply gate (plan summary and monthly cost), then a live check
-  tak destroy [--cloud aws]   remove it all, after the destroy gate (type the service name)
+  tak destroy [--cloud aws|azure|gcp]   remove it all, after the destroy gate (type the service name)
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)

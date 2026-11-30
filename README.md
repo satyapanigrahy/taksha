@@ -10,7 +10,7 @@ It ships as a [Claude Code](https://docs.claude.com/en/docs/claude-code) plugin 
 
 ## Status
 
-Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Azure and GCP deploy are next. See the [roadmap](#roadmap).
+Phase 3 of 4. Working today: `tak new`, `tak change start | pr | merge`, `tak pipeline` and `tak pipeline status`, `tak deploy` and `tak destroy` (AWS, Azure and GCP), `tak test`, `tak doctor`, `tak approve | reject`, `tak status`, the approval gates, the audit log, and the guardrail hook. Next: `tak serve`, a local web page to approve gates. See the [roadmap](#roadmap).
 
 ## How it works
 
@@ -108,9 +108,19 @@ aws configure               # once; tak doctor checks terraform and the AWS sign
 tak deploy --budget-email you@example.com   # terraform plan; stops at the apply gate with the plan and the cost
 tak approve                 # applies exactly that plan, then checks the service answers on its public IP
 tak destroy                 # stops at the destroy gate; tak approve asks you to type the service name
+
+# ...or to Azure Container Apps or GCP Cloud Run (scale to zero: about $0-5 a month for light use)
+az login                    # Azure; tak deploy --cloud azure
+gcloud auth application-default login && gcloud config set project <id>   # GCP; tak deploy --cloud gcp
 ```
 
-The Terraform goes to `deploy/aws/` in your repo the first time, so you can review and commit it like any code; Taksha keeps your edits. State stays local and git-ignored.
+| Cloud | Runs on | Address | Default region |
+| --- | --- | --- | --- |
+| `aws` | ECS Fargate, one task with a public IP | `http://<ip>:<port>` (changes on restart) | us-east-1 |
+| `azure` | Container Apps, 0-1 replicas | `https://<name>.<env>.azurecontainerapps.io` | eastus |
+| `gcp` | Cloud Run, 0-1 instances; ghcr.io images go through an Artifact Registry remote repository | `https://<name>-<hash>.run.app` | us-central1 |
+
+The Terraform goes to `deploy/<cloud>/` in your repo the first time, so you can review and commit it like any code; Taksha keeps your edits. State stays local and git-ignored.
 
 Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
 

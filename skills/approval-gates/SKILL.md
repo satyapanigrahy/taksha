@@ -17,7 +17,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | pr | `tak change pr`, `tak new --github` | branch into base, test result and coverage; after approval Taksha opens the PR and posts its review comment |
 | merge | `tak change merge` | PR link, diff summary, test and check results |
 | pipeline | `tak pipeline` | which workflows are added (CI, security, release) and which are skipped, and the feature branch they are committed on; nothing is pushed |
-| apply | `tak deploy` | AWS account and region, image, plan summary (adds, changes, destroys and each resource), monthly cost; after approval Taksha applies exactly that saved plan |
+| apply | `tak deploy` | cloud account (AWS account, Azure subscription or GCP project) and region, image, plan summary (adds, changes, destroys and each resource), monthly cost; after approval Taksha applies exactly that saved plan |
 | destroy | `tak destroy` | every resource to delete; `tak approve` asks for the service name |
 
 ## In a person's own terminal
