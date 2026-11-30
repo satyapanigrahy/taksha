@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -10,8 +11,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/satyapanigrahy/taksha/internal/agent"
+	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/naming"
@@ -33,24 +36,39 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		}
 		defer func() { terminalPrompt = nil }()
 	}
-	fmt.Fprintln(out, "Taksha: what are we working on?")
-	fmt.Fprintln(out, "  1) A new service")
-	fmt.Fprintln(out, "  2) An existing service")
-	choice, err := a.ask("Choose 1 or 2", "")
-	if err != nil {
-		return err
-	}
 	var args, plan, then []string
-	switch choice {
-	case "1", "new":
-		args, plan, err = askNew(a)
-	case "2", "existing":
-		args, plan, then, err = askExisting(a)
-	default:
-		return fmt.Errorf("please choose 1 or 2, not %q", choice)
+	resumed := false
+	if last, ok := loadLastStart(); ok {
+		fmt.Fprintf(out, "Last time (%s) this did not finish:\n  tak %s\n", last.Saved.Local().Format("2 Jan 15:04"), quoteArgs(last.Args))
+		yes, err := a.ask("Continue where you left off? (y/n)", "y")
+		if err != nil {
+			return err
+		}
+		if strings.HasPrefix(strings.ToLower(yes), "y") {
+			args, plan, then, resumed = last.Args, last.Plan, last.Then, true
+		} else {
+			clearLastStart()
+		}
 	}
-	if err != nil {
-		return err
+	if !resumed {
+		fmt.Fprintln(out, "Taksha: what are we working on?")
+		fmt.Fprintln(out, "  1) A new service")
+		fmt.Fprintln(out, "  2) An existing service")
+		choice, err := a.ask("Choose 1 or 2", "")
+		if err != nil {
+			return err
+		}
+		switch choice {
+		case "1", "new":
+			args, plan, err = askNew(a)
+		case "2", "existing":
+			args, plan, then, err = askExisting(a)
+		default:
+			return fmt.Errorf("please choose 1 or 2, not %q", choice)
+		}
+		if err != nil {
+			return err
+		}
 	}
 
 	fmt.Fprintln(out, "\nHere is what tak will do:")
@@ -64,19 +82,65 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	}
 	if !strings.HasPrefix(strings.ToLower(ok), "y") {
 		fmt.Fprintln(out, "Stopped. Nothing was changed.")
+		clearLastStart()
 		return nil
 	}
 	fmt.Fprintln(out)
-	if err := runCLI(args, in, out); err != nil || then == nil {
-		return err
+	saveLastStart(lastStart{Args: args, Plan: plan, Then: then})
+	err = runCLI(args, in, out)
+	if err == nil && then != nil {
+		// The change is coded and tested: go on to the PR from inside the clone.
+		if err = os.Chdir(then[0]); err == nil {
+			fmt.Fprintln(out)
+			err = runCLI(then[1:], in, out)
+		}
 	}
-	// The change is coded and tested: go on to the PR from inside the clone.
-	if err := os.Chdir(then[0]); err != nil {
-		return err
+	if err == nil || errors.Is(err, gate.ErrDeclined) || errors.Is(err, gate.ErrPending) {
+		// Finished, the person said no, or `tak approve` takes it from here.
+		clearLastStart()
+	} else {
+		fmt.Fprintln(out, "\nThis run did not finish. Fix the problem above, then run `tak` again here to continue where you left off.")
 	}
-	fmt.Fprintln(out)
-	return runCLI(then[1:], in, out)
+	return err
 }
+
+// lastStart is the guided run saved in .taksha/start.json, so a run that
+// failed part-way (say, the coding agent was not signed in) can continue
+// without answering every question again.
+type lastStart struct {
+	Args  []string  `json:"args"`
+	Plan  []string  `json:"plan"`
+	Then  []string  `json:"then,omitempty"`
+	Saved time.Time `json:"saved"`
+}
+
+var lastStartPath string // absolute, set on first use: runs may chdir
+
+func startFile() string {
+	if lastStartPath == "" {
+		wd, _ := os.Getwd()
+		lastStartPath = filepath.Join(wd, audit.Dir, "start.json")
+	}
+	return lastStartPath
+}
+
+func loadLastStart() (lastStart, bool) {
+	var l lastStart
+	b, err := os.ReadFile(startFile())
+	if err != nil || json.Unmarshal(b, &l) != nil || len(l.Args) == 0 || time.Since(l.Saved) > 7*24*time.Hour {
+		return l, false
+	}
+	return l, true
+}
+
+func saveLastStart(l lastStart) {
+	l.Saved = time.Now().UTC()
+	b, _ := json.MarshalIndent(l, "", "  ")
+	_ = os.MkdirAll(filepath.Dir(startFile()), 0o755)
+	_ = os.WriteFile(startFile(), b, 0o600)
+}
+
+func clearLastStart() { _ = os.Remove(startFile()) }
 
 func askNew(a asker) ([]string, []string, error) {
 	fmt.Fprintln(a.out, "Describe the service you want. An AI coding agent builds it on a feature branch;")
