@@ -116,6 +116,39 @@ func HasRemote(dir string) bool {
 	return err == nil
 }
 
+// NothingToPR explains why branch has nothing for a pull request into base,
+// or returns "" when it has. It compares with the base on GitHub (fetched
+// first, so a stale local base does not hide it) and counts a branch whose
+// files match the base, such as one already squash-merged, as nothing new.
+func NothingToPR(dir, base, branch string) string {
+	q := &run.Runner{Dir: dir}
+	q.Output("git", "fetch", "-q", "origin", base)
+	ref := "origin/" + base
+	if _, err := q.Output("git", "rev-parse", "--verify", "-q", ref); err != nil {
+		ref = base
+		if _, err := q.Output("git", "rev-parse", "--verify", "-q", ref); err != nil {
+			return "" // no base to compare with; let gh decide
+		}
+	}
+	n, err := q.Output("git", "rev-list", "--count", ref+".."+branch)
+	if err != nil {
+		return ""
+	}
+	if n != "0" {
+		if _, err := q.Output("git", "diff", "--quiet", ref, branch, "--", ".", ":!.taksha"); err != nil {
+			return "" // there are changes
+		}
+	}
+	msg := fmt.Sprintf("There is nothing to open a pull request for: %s has no changes compared with %s", branch, base)
+	if n != "0" {
+		msg += " (its changes are already in " + base + ")"
+	}
+	if st, err := q.Output("git", "status", "--porcelain", "--", ".", ":!.taksha"); err == nil && st != "" {
+		return msg + ".\nYou have changes that are not committed yet. Commit them on " + branch + " (git add -A, then git commit -m \"...\"), then run this again."
+	}
+	return msg + ".\nMake your change on " + branch + " and commit it (git add -A, then git commit -m \"...\"), then run this again. Nothing was pushed."
+}
+
 // OpenPR pushes the current branch and opens a pull request against base.
 // PushForPR stops at the pr gate, then pushes the current feature branch.
 // It returns the branch so the caller can open the PR.

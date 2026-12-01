@@ -570,6 +570,13 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := run.Need("git", "gh"); err != nil {
 			return err
 		}
+		if !c.dryRun {
+			if cur := gitflow.CurrentBranch("."); cur != "" && gitflow.ValidBranch(cur) == nil {
+				if why := gitflow.NothingToPR(".", *base, cur); why != "" {
+					return errors.New(why)
+				}
+			}
+		}
 		tr := testResult{Skipped: *skipTests}
 		if *skipTests {
 			fmt.Fprintln(out, "Skipping tests (--skip-tests). Say so in the PR description.")
