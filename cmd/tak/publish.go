@@ -45,6 +45,10 @@ func cmdPublish(args []string, in *bufio.Reader, out io.Writer) error {
 	if err := os.Chdir(dir); err != nil {
 		return fmt.Errorf("no folder %s: %w", dir, err)
 	}
+	if personAtTerminal() && in != nil {
+		// Run by hand: answer the repo and PR gates here, as the guided tak does.
+		defer askGatesHere(asker{in: in, out: out})()
+	}
 	r := &run.Runner{Dir: dir, Out: out, DryRun: c.dryRun}
 	q := &run.Runner{Dir: dir, Out: out}
 	ok := func(s string) { fmt.Fprintln(out, "  ok  "+s) }

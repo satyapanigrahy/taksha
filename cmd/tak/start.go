@@ -32,14 +32,7 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 		if n := update.Notice(version); n != "" {
 			fmt.Fprintln(out, n)
 		}
-		// A person is typing: answer each gate here instead of `tak approve`.
-		terminalPrompt = func(r gate.Request) (bool, error) {
-			if r.Confirm != "" {
-				return a.typeToConfirm(r.Confirm)
-			}
-			return a.yesNo("Approve this step? (y/n)", "")
-		}
-		defer func() { terminalPrompt = nil }()
+		defer askGatesHere(a)()
 	}
 	var args, plan, then []string
 	resumed := false
@@ -356,6 +349,9 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 		p, err := findLocal(a, where)
 		if err != nil {
 			return err
+		}
+		if gitflow.CurrentBranch(p) == "" {
+			return fmt.Errorf("%s has no commits yet. Commit your code there first (git add -A, then git commit -m \"...\"), or give another service", p)
 		}
 		path = p
 		return nil
@@ -750,6 +746,33 @@ func quoteArgs(args []string) string {
 }
 
 // interactive reports whether stdin is a terminal a person can type into.
+// askGatesHere makes every gate ask the person at this terminal ("Approve this
+// step?") instead of waiting for `tak approve`, and returns the undo. It does
+// nothing when tak runs inside an AI coding agent, which must never answer its
+// own gates.
+func askGatesHere(a asker) func() {
+	if terminalPrompt != nil || underAgent() {
+		return func() {}
+	}
+	terminalPrompt = func(r gate.Request) (bool, error) {
+		if r.Confirm != "" {
+			return a.typeToConfirm(r.Confirm)
+		}
+		return a.yesNo("Approve this step? (y/n)", "")
+	}
+	return func() { terminalPrompt = nil }
+}
+
+// underAgent reports whether tak was started by an AI coding agent's shell.
+func underAgent() bool {
+	for _, v := range []string{"CLAUDECODE", "GEMINI_CLI", "CODEX_SANDBOX", "TAKSHA_AGENT_RUN"} {
+		if os.Getenv(v) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func interactive() bool {
 	fi, err := os.Stdin.Stat()
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0

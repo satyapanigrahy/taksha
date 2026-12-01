@@ -181,6 +181,8 @@ func Run(dir, instructions string, out io.Writer) error {
 	bin, args := Command(OneLine(instructions))
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
+	// Marks the agent's shell, so a tak it runs never asks gates at a terminal.
+	cmd.Env = append(os.Environ(), "TAKSHA_AGENT_RUN=1")
 	tail := &tailBuffer{max: 4096}
 	w := io.MultiWriter(out, tail)
 	cmd.Stdout, cmd.Stderr = w, w

@@ -22,7 +22,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 
 ## In a person's own terminal
 
-When a person runs the guided `tak` (or `tak start`) in a real terminal, each gate asks "Approve this step? (y/n)" right there, and the answer is written to `.taksha/log.jsonl` as "(terminal)". This never happens for scripts or for you: without a real terminal, every gate stops and waits for `tak approve`. Never wrap `tak` in `script`, `expect`, `unbuffer` or any fake terminal to answer gates yourself; the guardrail hook blocks it.
+When a person runs the guided `tak` (or `tak start`), or `tak publish`, in a real terminal, each gate asks "Approve this step? (y/n)" right there, and the answer is written to `.taksha/log.jsonl` as "(terminal)". This never happens for scripts or for you: without a real terminal, or inside an AI coding agent (Claude Code, Gemini CLI, Codex, or the agent tak itself runs), every gate stops and waits for `tak approve`. Never wrap `tak` in `script`, `expect`, `unbuffer` or any fake terminal to answer gates yourself; the guardrail hook blocks it.
 
 ## Taksha's PR review
 
