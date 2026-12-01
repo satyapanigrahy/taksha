@@ -593,10 +593,35 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		if err := run.Need("gh"); err != nil {
 			return err
 		}
-		return f.Merge(pos[0])
+		if err := f.Merge(pos[0]); err != nil {
+			return err
+		}
+		if !c.dryRun {
+			afterMerge(f.R, out, pos[0])
+		}
+		return nil
 	default:
 		return fmt.Errorf("unknown change step %q (use start, pr or merge)", sub)
 	}
+}
+
+// afterMerge brings this folder up to date once a PR is merged: when it is
+// still on the PR's (now deleted) branch with nothing uncommitted, it moves
+// to the PR's base and pulls, so the next change starts from what was merged.
+func afterMerge(r *run.Runner, out io.Writer, pr string) {
+	q := &run.Runner{Dir: r.Dir}
+	head, _ := q.Output("gh", "pr", "view", pr, "--json", "headRefName", "--jq", ".headRefName")
+	base, _ := q.Output("gh", "pr", "view", pr, "--json", "baseRefName", "--jq", ".baseRefName")
+	cur, _ := q.Output("git", "rev-parse", "--abbrev-ref", "HEAD")
+	fmt.Fprintf(out, "Merged PR %s.\n", pr)
+	if base != "" && cur == head && cur != base {
+		if st, err := q.Output("git", "status", "--porcelain", "--", ".", ":!.taksha"); err == nil && st == "" {
+			if r.Run("git", "switch", base) == nil && r.Run("git", "pull", "--ff-only", "origin", base) == nil {
+				fmt.Fprintf(out, "This folder is now on %s with the merged code (%s stays here until you delete it).\n", base, cur)
+			}
+		}
+	}
+	fmt.Fprintln(out, "Next: once the release workflow has built the image, `tak deploy` (it stops at the apply gate with the cost); for the next change, `tak`.")
 }
 
 func cmdApprove(in *bufio.Reader, out io.Writer) error {

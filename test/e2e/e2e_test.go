@@ -64,6 +64,10 @@ echo "built by the agent" > AGENT_NOTES.md
 const fakeGH = `#!/bin/sh
 # Fake gh: records every call, succeeds unless told otherwise.
 echo "$*" >> "$FAKE_GH_LOG"
+case "$*" in
+  "pr view "*headRefName*) [ -n "$FAKE_GH_PR_HEAD" ] && echo "$FAKE_GH_PR_HEAD"; exit 0 ;;
+  "pr view "*baseRefName*) echo main; exit 0 ;;
+esac
 case "$1 $2" in
   "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
@@ -486,6 +490,24 @@ func TestMergeGate(t *testing.T) {
 	wantCode(t, e.tak("svc", "approve"), 0)
 	if !strings.Contains(e.ghCalls(), "pr merge 7 --squash --delete-branch") {
 		t.Fatalf("merge not run after approval: %s", e.ghCalls())
+	}
+}
+
+func TestMergeMovesTheFolderToMain(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/notes")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "Add notes")
+	head := []string{"FAKE_GH_PR_HEAD=feature/notes"}
+	wantCode(t, e.takWith("calc", head, "change", "merge", "7"), 3)
+	r := e.takWith("calc", head, "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Merged PR 7.", "This folder is now on main", "Next: once the release workflow has built the image, `tak deploy`")
+	if b := strings.TrimSpace(e.git("calc", "rev-parse", "--abbrev-ref", "HEAD")); b != "main" {
+		t.Fatalf("folder should be on main after the merge, is on %q", b)
 	}
 }
 
@@ -1080,7 +1102,7 @@ func TestDeployStopsAtApplyGateThenAppliesTheApprovedPlan(t *testing.T) {
 	cloneOnBranch(e, goService, "feature/x")
 	r := e.tak("calc", "deploy", "--image", "ghcr.io/acme/calc:latest", "--port", port)
 	wantCode(t, r, 3)
-	wantOut(t, r, "Wrote Terraform to deploy/aws/", "== Gate: apply ==", "Deploy calc to AWS (us-east-1): 2 to add",
+	wantOut(t, r, "Wrote Terraform to deploy/aws/. Commit it on feature/x and open a PR", "== Gate: apply ==", "Deploy calc to AWS (us-east-1): 2 to add",
 		"AWS account 123456789012", "about $13 a month", "+ aws_ecs_service.app", "tak destroy")
 	if strings.Contains(e.log("tf.log"), "apply") {
 		t.Fatal("nothing may be applied before approval")
@@ -1102,6 +1124,16 @@ func TestDeployStopsAtApplyGateThenAppliesTheApprovedPlan(t *testing.T) {
 	r = e.tak("calc", "deploy", "--image", "ghcr.io/acme/calc:latest", "--port", port)
 	wantCode(t, r, 0)
 	wantOut(t, r, "Nothing to change", "Live:")
+}
+
+func TestDeployOnMainSaysToBranchFirst(t *testing.T) {
+	e := newEnv(t)
+	port := e.cloud()
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	r := e.tak("calc", "deploy", "--image", "ghcr.io/acme/calc:latest", "--port", port)
+	wantCode(t, r, 3)
+	wantOut(t, r, "`git switch -c feature/deploy-aws`, commit it, then `tak change pr`")
 }
 
 func TestDeployNeedsSignedInAWS(t *testing.T) {
