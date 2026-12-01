@@ -159,8 +159,8 @@ func cmdPublish(args []string, in *bufio.Reader, out io.Writer) error {
 			}
 		}
 	}
-	if n, err := q.Output("git", "rev-list", "--count", *base+".."+branch); err == nil && n == "0" {
-		return fmt.Errorf("%s has no commits that %s does not already have; nothing to open a PR for", branch, *base)
+	if why := gitflow.NothingToPR(dir, *base, branch); why != "" {
+		return errors.New(why)
 	}
 	if *title == "" {
 		*title, _ = q.Output("git", "log", "-1", "--format=%s")
