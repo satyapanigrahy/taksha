@@ -64,14 +64,14 @@ echo "built by the agent" > AGENT_NOTES.md
 const fakeGH = `#!/bin/sh
 # Fake gh: records every call, succeeds unless told otherwise.
 echo "$*" >> "$FAKE_GH_LOG"
+case "$*" in
+  "pr view "*headRefName*) [ -n "$FAKE_GH_PR_HEAD" ] && echo "$FAKE_GH_PR_HEAD"; exit 0 ;;
+  "pr view "*baseRefName*) echo main; exit 0 ;;
+esac
 case "$1 $2" in
   "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
-  "pr view")   case "$*" in
-                 *headRefName*) [ -n "$FAKE_GH_PR_HEAD" ] && echo "$FAKE_GH_PR_HEAD" ;;
-                 *baseRefName*) echo main ;;
-                 *) exit 1 ;;
-               esac ;;
+  "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
   "api user")  if [ -n "$FAKE_GH_LOGIN" ]; then echo "$FAKE_GH_LOGIN"; elif [ -f "$FAKE_GH_LOG.signedin" ]; then echo signed-in-user; fi ;;
