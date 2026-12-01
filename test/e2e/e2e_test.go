@@ -1732,3 +1732,41 @@ func TestStartRefusesARepoWithNoCommits(t *testing.T) {
 		t.Fatalf("an empty repo must not reach the menu:\n%s", r.out)
 	}
 }
+
+func TestChangePRWithNoChangesSaysSoBeforeTheGate(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/nothing")
+	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Nothing")
+	wantCode(t, r, 1)
+	wantOut(t, r, "There is nothing to open a pull request for: feature/nothing has no changes compared with main", "Nothing was pushed")
+	if strings.Contains(r.out, "Gate: pr") || strings.Contains(r.out, "git push") || strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatalf("no changes must stop before the gate and push nothing:\n%s\n%s", r.out, e.ghCalls())
+	}
+
+	// Edited but not committed: say to commit first.
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	r = e.tak("calc", "change", "pr", "--base", "main", "--title", "Nothing")
+	wantCode(t, r, 1)
+	wantOut(t, r, "You have changes that are not committed yet. Commit them on feature/nothing")
+}
+
+func TestChangePRAfterItsChangesAreInMainSaysSo(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/notes")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "Add notes")
+	// The same change lands on main by another commit, as a squash merge does.
+	e.git("", "clone", "-q", repo, "other")
+	must(t, os.WriteFile(filepath.Join(e.root, "other", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("other", "add", ".")
+	e.git("other", "commit", "-q", "-m", "Add notes (#1)")
+	e.git("other", "push", "-q", "origin", "main")
+	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Notes again")
+	wantCode(t, r, 1)
+	wantOut(t, r, "feature/notes has no changes compared with main (its changes are already in main)")
+}
