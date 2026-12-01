@@ -18,6 +18,7 @@ import (
 	"github.com/satyapanigrahy/taksha/internal/audit"
 	"github.com/satyapanigrahy/taksha/internal/deploy"
 	"github.com/satyapanigrahy/taksha/internal/gate"
+	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/project"
 	"github.com/satyapanigrahy/taksha/internal/run"
 )
@@ -175,7 +176,11 @@ func cmdDeploy(args []string, out io.Writer) error {
 		return err
 	}
 	if wrote {
-		fmt.Fprintf(out, "Wrote Terraform to deploy/%s/. Commit it on a feature branch with `tak change pr` so it is reviewed like code.\n", *cloud)
+		if b := gitflow.CurrentBranch("."); gitflow.ValidBranch(b) != nil {
+			fmt.Fprintf(out, "Wrote Terraform to deploy/%s/. Have it reviewed like code: `git switch -c feature/deploy-%s`, commit it, then `tak change pr`.\n", *cloud, *cloud)
+		} else {
+			fmt.Fprintf(out, "Wrote Terraform to deploy/%s/. Commit it on %s and open a PR with `tak change pr` so it is reviewed like code.\n", *cloud, b)
+		}
 	} else {
 		fmt.Fprintf(out, "Using the Terraform in deploy/%s/.\n", *cloud)
 	}
@@ -372,6 +377,7 @@ func smokeURL(tf *run.Runner, out io.Writer, tg target, path string) error {
 func checkLive(out io.Writer, url, logHint string, deadline time.Time, step time.Duration) error {
 	fmt.Fprintf(out, "Checking %s ...\n", url)
 	client := &http.Client{Timeout: 10 * time.Second}
+	start, said := time.Now(), time.Now()
 	for {
 		resp, err := client.Get(url)
 		if err == nil {
@@ -387,6 +393,10 @@ func checkLive(out io.Writer, url, logHint string, deadline time.Time, step time
 				status = resp.Status
 			}
 			return fmt.Errorf("%s gave %s; see the logs: %s", url, status, logHint)
+		}
+		if time.Since(said) >= 30*time.Second {
+			fmt.Fprintf(out, "  not answering yet after %s; new services can take a few minutes to start...\n", time.Since(start).Round(time.Second))
+			said = time.Now()
 		}
 		time.Sleep(step)
 	}
