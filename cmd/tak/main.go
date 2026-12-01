@@ -403,6 +403,12 @@ func createPR(r *run.Runner, out io.Writer, base, head, title, body string) (str
 	if r.DryRun {
 		return "", nil
 	}
+	// A branch whose PR is still open (say, a pipeline added after the PR)
+	// only needs the push that just happened: the PR shows the new commits.
+	if open, err := r.Output("gh", "pr", "list", "--head", head, "--base", base, "--state", "open", "--json", "url", "--jq", ".[0].url"); err == nil && strings.HasPrefix(open, "http") {
+		fmt.Fprintf(out, "A PR from %s is already open, so it now has the new commits: %s\n", head, open)
+		return open, nil
+	}
 	url, err := r.Output("gh", "pr", "create", "--base", base, "--head", head, "--title", title, "--body", body)
 	if err != nil {
 		return "", err

@@ -67,6 +67,7 @@ echo "$*" >> "$FAKE_GH_LOG"
 case "$1 $2" in
   "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
+  "pr list")   [ -n "$FAKE_GH_OPEN_PR" ] && echo "$FAKE_GH_OPEN_PR" ;;
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
@@ -1468,6 +1469,25 @@ func TestPublishBranchOfAClonedRepoOpensPR(t *testing.T) {
 	wantCode(t, r, 0)
 	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/notes --title Add notes") {
 		t.Fatalf("PR not opened: %s\n%s", e.ghCalls(), r.out)
+	}
+}
+
+func TestChangePRPushesToTheOpenPR(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/notes")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "Add notes")
+	open := []string{"FAKE_GH_OPEN_PR=https://github.com/acme/calc/pull/4"}
+	r := e.takWith("calc", open, "change", "pr", "--base", "main", "--title", "More notes")
+	wantCode(t, r, 3)
+	r = e.takWith("calc", open, "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "A PR from feature/notes is already open, so it now has the new commits: https://github.com/acme/calc/pull/4")
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatalf("an open PR must not get a second one: %s", e.ghCalls())
 	}
 }
 
