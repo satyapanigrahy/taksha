@@ -71,6 +71,7 @@ esac
 case "$1 $2" in
   "pr checks") exit "${FAKE_GH_CHECKS_EXIT:-0}" ;;
   "pr create") echo "https://github.com/acme/orders/pull/1" ;;
+  "pr list")   [ -n "$FAKE_GH_OPEN_PR" ] && echo "$FAKE_GH_OPEN_PR" ;;
   "pr view")   exit 1 ;;
   "repo create") git init -q --bare "$FAKE_GH_LOG.remote.git" && git remote add origin "$FAKE_GH_LOG.remote.git" ;;
   "run list")  if [ -n "$FAKE_GH_RUNS" ]; then printf '%s' "$FAKE_GH_RUNS"; else echo "[]"; fi ;;
@@ -105,6 +106,8 @@ func newEnv(t *testing.T) *env {
 		"GIT_COMMITTER_NAME=e2e", "GIT_COMMITTER_EMAIL=e2e@example.com",
 		"GIT_CONFIG_GLOBAL=/dev/null", "TAKSHA_ENV=", "TAKSHA_NO_UPDATE_CHECK=1",
 		"JIRA_URL=", "JIRA_EMAIL=", "JIRA_API_TOKEN=", "JIRA_PAT=",
+		// tests stand in for a person, even when run from an agent's shell
+		"CLAUDECODE=", "GEMINI_CLI=", "CODEX_SANDBOX=", "TAKSHA_AGENT_RUN=",
 	)
 	return e
 }
@@ -1503,6 +1506,28 @@ func TestPublishBranchOfAClonedRepoOpensPR(t *testing.T) {
 	}
 }
 
+func TestChangePRPushesToTheOpenPR(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remoteWith("calc", goService)
+	e.git("", "clone", "-q", repo, "calc")
+	e.git("calc", "switch", "-q", "-c", "feature/notes")
+	must(t, os.WriteFile(filepath.Join(e.root, "calc", "NOTES.md"), []byte("notes"), 0o644))
+	e.git("calc", "add", ".")
+	e.git("calc", "commit", "-q", "-m", "Add notes")
+	open := []string{"FAKE_GH_OPEN_PR=https://github.com/acme/calc/pull/4"}
+	r := e.takWith("calc", open, "change", "pr", "--base", "main", "--title", "More notes")
+	wantCode(t, r, 3)
+	r = e.takWith("calc", open, "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "A PR from feature/notes is already open, so it now has the new commits: https://github.com/acme/calc/pull/4")
+	if strings.Contains(r.out, "$ gh pr create") {
+		t.Fatalf("must not say it creates a PR:\n%s", r.out)
+	}
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatalf("an open PR must not get a second one: %s", e.ghCalls())
+	}
+}
+
 func TestStartPublishNoPushesNothing(t *testing.T) {
 	e := newEnv(t)
 	if runtime.GOOS != "linux" {
@@ -1640,4 +1665,70 @@ func TestStartExistingAsksAgainOnWrongAnswers(t *testing.T) {
 		"branch feature/taken already exists in svc",
 		"--path "+dir+" --base feature/scaffold-svc --branch feature/new",
 		"== Gate: branch ==")
+}
+
+// pushableRepo makes svc: main with an empty first commit, and a feature
+// branch with one commit, no remote.
+func (e *env) pushableRepo(name string) string {
+	e.git("", "init", "-q", "-b", "main", name)
+	e.git(name, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+	e.git(name, "switch", "-q", "-c", "feature/scaffold-"+name)
+	must(e.t, os.WriteFile(filepath.Join(e.root, name, "README.md"), []byte("# "+name+"\n"), 0o644))
+	e.git(name, "add", ".")
+	e.git(name, "commit", "-q", "-m", "Scaffold "+name)
+	return filepath.Join(e.root, name)
+}
+
+func needScript(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skip("uses util-linux script for a pseudo-terminal")
+	}
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script not installed")
+	}
+}
+
+func TestPublishByHandAsksAtEachGate(t *testing.T) {
+	e := newEnv(t)
+	needScript(t)
+	dir := e.pushableRepo("svc")
+	e.vars = append(e.vars, "FAKE_GH_LOGIN=octo")
+	// Enter for the account, y repo gate, y pr gate
+	r := e.takIn("", "\ny\ny\n", "script", "-qec", takBin+" publish --path "+dir, "/dev/null")
+	wantOut(t, r, "== Gate: repo ==", "== Gate: pr ==", "Approve this step? (y/n)")
+	if strings.Contains(r.out, "Run `tak approve`") {
+		t.Fatalf("a person at the terminal is asked here, not sent to tak approve:\n%s", r.out)
+	}
+	calls := e.ghCalls()
+	for _, want := range []string{"repo create octo/svc --private", "pr create --base main --head feature/scaffold-svc"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("gh calls lack %q:\n%s\n%s", want, calls, r.out)
+		}
+	}
+}
+
+func TestPublishInsideAnAgentStillWaitsForApprove(t *testing.T) {
+	e := newEnv(t)
+	needScript(t)
+	dir := e.pushableRepo("svc")
+	e.vars = append(e.vars, "FAKE_GH_LOGIN=octo", "CLAUDECODE=1")
+	r := e.takIn("", "\ny\ny\n", "script", "-qec", takBin+" publish --path "+dir, "/dev/null")
+	wantOut(t, r, "== Gate: repo ==", "tak approve")
+	if strings.Contains(r.out, "Approve this step?") || strings.Contains(e.ghCalls(), "repo create") {
+		t.Fatalf("an agent's tak must never answer its own gate:\n%s\n%s", r.out, e.ghCalls())
+	}
+}
+
+func TestStartRefusesARepoWithNoCommits(t *testing.T) {
+	e := newEnv(t)
+	needScript(t)
+	e.git("", "init", "-q", "-b", "main", "empty-svc")
+	dir := e.pushableRepo("svc")
+	input := "2\n" + filepath.Join(e.root, "empty-svc") + "\n" + dir + "\n2\nn\n"
+	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
+	wantOut(t, r, "empty-svc has no commits yet", "Push my branch (feature/scaffold-svc)")
+	if strings.Contains(r.out, "Push my branch ()") {
+		t.Fatalf("an empty repo must not reach the menu:\n%s", r.out)
+	}
 }
