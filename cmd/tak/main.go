@@ -608,7 +608,7 @@ func afterMerge(r *run.Runner, out io.Writer, pr string) {
 	fmt.Fprintf(out, "Merged PR %s.\n", pr)
 	if base != "" && cur == head && cur != base {
 		if st, err := q.Output("git", "status", "--porcelain", "--", ".", ":!.taksha"); err == nil && st == "" {
-			if r.Run("git", "switch", base) == nil && r.Run("git", "pull", "--ff-only") == nil {
+			if r.Run("git", "switch", base) == nil && r.Run("git", "pull", "--ff-only", "origin", base) == nil {
 				fmt.Fprintf(out, "This folder is now on %s with the merged code (%s stays here until you delete it).\n", base, cur)
 			}
 		}
