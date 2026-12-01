@@ -24,9 +24,11 @@ changelog:
   sort: asc
 
 # Windows: `winget install taksha`. On each release GoReleaser writes the
-# manifest to the satyapanigrahy/winget-pkgs fork and opens a PR to
-# microsoft/winget-pkgs. Skipped when WINGET_GITHUB_TOKEN is empty
-# (release.yml always sets it, empty when the secret is missing).
+# manifest to the taksha-<version> branch of the satyapanigrahy/winget-pkgs
+# fork, but opens no PR: Microsoft reviews every PR by hand, so a version is
+# sent only when chosen, with the "winget" workflow (Actions > winget > Run).
+# Skipped when WINGET_GITHUB_TOKEN is empty (release.yml always sets it,
+# empty when the secret is missing).
 winget:
   - name: Taksha
     package_identifier: SatyaPanigrahy.Taksha
@@ -51,7 +53,7 @@ winget:
       branch: "taksha-{{ .Version }}"
       token: '{{ .Env.WINGET_GITHUB_TOKEN }}'
       pull_request:
-        enabled: true
+        enabled: false
         base:
           owner: microsoft
           name: winget-pkgs
