@@ -1486,6 +1486,9 @@ func TestChangePRPushesToTheOpenPR(t *testing.T) {
 	r = e.takWith("calc", open, "approve")
 	wantCode(t, r, 0)
 	wantOut(t, r, "A PR from feature/notes is already open, so it now has the new commits: https://github.com/acme/calc/pull/4")
+	if strings.Contains(r.out, "$ gh pr create") {
+		t.Fatalf("must not say it creates a PR:\n%s", r.out)
+	}
 	if strings.Contains(e.ghCalls(), "pr create") {
 		t.Fatalf("an open PR must not get a second one: %s", e.ghCalls())
 	}
