@@ -16,6 +16,7 @@ import (
 
 	"github.com/satyapanigrahy/taksha/internal/agent"
 	"github.com/satyapanigrahy/taksha/internal/audit"
+	"github.com/satyapanigrahy/taksha/internal/footprint"
 	"github.com/satyapanigrahy/taksha/internal/gate"
 	"github.com/satyapanigrahy/taksha/internal/gitflow"
 	"github.com/satyapanigrahy/taksha/internal/jira"
@@ -26,7 +27,8 @@ import (
 
 // cmdStart asks what you want to do, shows the plan, then runs the matching
 // command. Gates still apply: nothing changes until `tak approve`.
-func cmdStart(in *bufio.Reader, out io.Writer) error {
+func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
+	waitingOnYou := false
 	a := asker{in: in, out: out, mem: &memory{}}
 	if interactive() {
 		if n := update.Notice(version); n != "" {
@@ -36,6 +38,15 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 	}
 	var args, plan, then []string
 	resumed := false
+	root, _ := os.Getwd()
+	defer func() {
+		// Tracking stops once the run is over: finished, declined or handed to `tak approve`.
+		if err == nil || errors.Is(err, gate.ErrDeclined) || errors.Is(err, gate.ErrPending) {
+			if !waitingOnYou {
+				footprint.Clear(root)
+			}
+		}
+	}()
 	if last, ok := loadLastStart(); ok {
 		when := last.Saved.Local().Format("2 Jan 15:04")
 		if len(last.Args) > 0 {
@@ -63,15 +74,77 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 			clearLastStart()
 		}
 	}
+	var extraPlan []string
+	var fromRun *footprint.Run
 	if !resumed {
-		if _, saved := a.mem.saved["Choose 1 or 2"]; !(saved && a.mem.reuse) {
-			fmt.Fprintln(out, "Taksha: what are we working on?")
-			fmt.Fprintln(out, "  1) A new service")
-			fmt.Fprintln(out, "  2) An existing service")
+		if r, found, done, rerr := resumeRun(a, root); found {
+			if rerr != nil {
+				return rerr
+			}
+			if !done {
+				waitingOnYou = true
+				return nil
+			}
+			fmt.Fprintln(out, "Everything it needed on AWS is in place. Carrying on with your request.")
+			a.mem.seed(r.Prompt)
+			fromRun = &r
 		}
-		choice, err := a.pick("Choose 1 or 2", "", "1", "2", "new", "existing")
-		if err != nil {
-			return err
+		answer, choice := "", ""
+		if fromRun != nil {
+			answer = fromRun.Prompt
+			switch fromRun.Intent {
+			case "new":
+				choice = "1"
+			case "change":
+				choice = "2"
+			default:
+				if choice, err = a.pick("Choose 1 or 2", "", "1", "2", "new", "existing"); err != nil {
+					return err
+				}
+			}
+		} else {
+			if _, saved := a.mem.saved["Choose 1 or 2, or describe what you want"]; !(saved && a.mem.reuse) {
+				fmt.Fprintln(out, "Taksha: what are we working on?")
+				fmt.Fprintln(out, "  Describe it in your own words, and tak lists everything it would create before anything runs.")
+				fmt.Fprintln(out, "  Or type 1 (a new service) or 2 (an existing service).")
+			}
+			answer, err = a.askValid("Choose 1 or 2, or describe what you want", "", func(v string) error {
+				if v == "" {
+					return errors.New("describe what you want, or type 1 or 2")
+				}
+				if _, err := strconv.Atoi(v); err == nil && v != "1" && v != "2" {
+					return fmt.Errorf("%q is not one of the choices (1, 2, or describe what you want)", v)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+			choice = strings.ToLower(answer)
+		}
+		if choice == "new" {
+			choice = "1"
+		} else if choice == "existing" {
+			choice = "2"
+		}
+		if choice != "1" && choice != "2" {
+			pp, err := planFromPrompt(a, root, answer)
+			if err != nil {
+				return err
+			}
+			if pp.stop {
+				clearLastStart() // run.json takes over
+				waitingOnYou = len(footprintWaiting(root)) > 0
+				return nil
+			}
+			extraPlan = pp.extraPlan
+			choice = pp.choice
+			if choice == "" {
+				if choice, err = a.pick("Choose 1 or 2", "", "1", "2", "new", "existing"); err != nil {
+					return err
+				}
+			}
+			a.mem.seed(answer)
 		}
 		switch choice {
 		case "1", "new":
@@ -85,6 +158,7 @@ func cmdStart(in *bufio.Reader, out io.Writer) error {
 			}
 			return err
 		}
+		plan = append(plan, extraPlan...)
 	}
 
 	fmt.Fprintln(out, "\nHere is what tak will do:")
@@ -790,4 +864,23 @@ func ghLogin() string {
 		return ""
 	}
 	return strings.TrimSpace(string(b))
+}
+
+// seed makes the guided questions that ask for the prompt use the one the
+// person already typed, so it is not asked twice.
+func (m *memory) seed(prompt string) {
+	if m.saved == nil {
+		m.saved = map[string]string{}
+	}
+	m.saved["Your prompt"] = prompt
+	m.saved["Your requirements"] = prompt
+	m.reuse = true
+}
+
+func footprintWaiting(root string) []int {
+	r, ok := footprint.Load(root)
+	if !ok {
+		return nil
+	}
+	return r.Waiting()
 }

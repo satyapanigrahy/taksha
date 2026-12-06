@@ -57,6 +57,7 @@ type env struct {
 // fakeAgent stands in for Claude Code: it records the prompt and writes a file.
 const fakeAgent = `#!/bin/sh
 echo "$*" >> "$FAKE_AGENT_LOG"
+case "$*" in *"planning step of a deployment tool"*) printf '%s' "$FAKE_AGENT_PLAN"; exit 0 ;; esac
 [ -n "$FAKE_AGENT_NOOP" ] && exit 0
 echo "built by the agent" > AGENT_NOTES.md
 `
@@ -651,13 +652,19 @@ func TestDoctorExplainsWhatIsMissing(t *testing.T) {
 // takIn runs tak with the given text on stdin, as if a person typed it.
 func (e *env) takIn(dir, input string, args ...string) result {
 	e.t.Helper()
+	return e.runIn(dir, nil, input, args...)
+}
+
+// runIn is takIn with extra environment variables.
+func (e *env) runIn(dir string, extra []string, input string, args ...string) result {
+	e.t.Helper()
 	name := takBin
 	if len(args) > 0 && args[0] == "script" {
 		name, args = "script", args[1:]
 	}
 	cmd := exec.Command(name, args...)
 	cmd.Dir = filepath.Join(e.root, dir)
-	cmd.Env = e.vars
+	cmd.Env = append(append([]string{}, e.vars...), extra...)
 	cmd.Stdin = strings.NewReader(input)
 	var buf bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &buf, &buf
@@ -739,7 +746,7 @@ func TestStartRemembersEachAnswer(t *testing.T) {
 	r = e.takIn("", "y\n\n9090\n\n\n\n", "start")
 	wantCode(t, r, 0)
 	wantOut(t, r, "you stopped part-way", "Service name", "billing-api",
-		"Choose 1 or 2: 1 (saved)", "billing-api (saved)", "HTTP port [8080]",
+		"Choose 1 or 2, or describe what you want: 1 (saved)", "billing-api (saved)", "HTTP port [8080]",
 		"Command: tak new billing-api --group com.example --port 9090", "Created billing-api")
 	if strings.Contains(r.out, "what are we working on?") {
 		t.Fatalf("the first question must not be asked again:\n%s", r.out)
@@ -753,7 +760,7 @@ func TestStartContinueCanChangeAnswers(t *testing.T) {
 	// e = change answers: every question again, last answer as the default; rename the service.
 	r = e.takIn("", "e\n\n\nledger-api\n\n\n\n\n\n", "start")
 	wantCode(t, r, 0)
-	wantOut(t, r, "Choose 1 or 2 [1]", "[billing-api]", "Created ledger-api")
+	wantOut(t, r, "Choose 1 or 2, or describe what you want [1]", "[billing-api]", "Created ledger-api")
 }
 
 func TestNewSuggestsThePublishCommandForYourAccount(t *testing.T) {
@@ -1769,4 +1776,62 @@ func TestChangePRAfterItsChangesAreInMainSaysSo(t *testing.T) {
 	r := e.tak("calc", "change", "pr", "--base", "main", "--title", "Notes again")
 	wantCode(t, r, 1)
 	wantOut(t, r, "feature/notes has no changes compared with main (its changes are already in main)")
+}
+
+const planJSON = `Sure: {"intent":"new","unsure":false,"note":"a new orders service","items":[` +
+	`{"group":"aws","kind":"postgres","name":"orders-db","detail":"small, private"},` +
+	`{"group":"aws","kind":"sqs","name":"orders-events","detail":"standard queue"},` +
+	`{"group":"repo","kind":"files","name":"orders-api","detail":"Spring Boot service"}]}`
+
+func TestStartPromptListsFootprintAndWaitsForYouThenResumes(t *testing.T) {
+	e := newEnv(t)
+	plan := []string{"FAKE_AGENT_PLAN=" + planJSON}
+	// description; postgres: I create it (3); queue: use existing (1) + ARN
+	r := e.runIn("", plan, "Build an orders API with a postgres db and a queue\n3\n1\narn:aws:sqs:ap-south-1:1:orders\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "This is everything your request would create or change:", "postgres orders-db", "sqs orders-events",
+		"Create these on AWS yourself:", "1. Create postgres named orders-db", "run `tak` here again")
+	if strings.Contains(r.out, "Create sqs") {
+		t.Fatalf("an existing queue must not be on the checklist:\n%s", r.out)
+	}
+	if !exists(e, ".taksha/run.json") {
+		t.Fatal("run was not saved")
+	}
+	if exists(e, "orders-api") {
+		t.Fatal("nothing may be created while waiting")
+	}
+	// Not created yet: still waiting, nothing else asked.
+	r = e.runIn("", plan, "n\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Have you created postgres orders-db?", "Create these on AWS yourself:")
+	// Created: the run carries on with the saved prompt; tracking stops at the code gate.
+	r = e.runIn("", plan, "y\n\n\n\n\n\n\n\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Everything it needed on AWS is in place", "Your prompt: Build an orders API with a postgres db and a queue (saved)", "Command: tak new orders-api")
+	if exists(e, ".taksha/run.json") {
+		t.Fatal("tracking must stop once the run is complete")
+	}
+}
+
+func TestStartPromptTakCreatesAddsToPlan(t *testing.T) {
+	e := newEnv(t)
+	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"aws","kind":"ecs-service","name":"orders","detail":"fargate"}]}`}
+	r := e.runIn("", plan, "Run an orders API on ECS\n2\n\n\n\n\n\n\n\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "AWS ecs-service orders is created later by `tak deploy`, behind its apply gate")
+}
+
+func TestStartPromptUnknownKindIsGuidedNotCreated(t *testing.T) {
+	e := newEnv(t)
+	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"weird","kind":"kinesis","name":"s"}]}`}
+	r := e.runIn("", plan, "Stream events\n2\n", "start")
+	wantCode(t, r, 0)
+	wantOut(t, r, "On AWS:", "tak cannot create kinesis yet", "Create these on AWS yourself:")
+}
+
+func TestStartPromptAgentGarbageChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	r := e.runIn("", []string{"FAKE_AGENT_PLAN=not json"}, "Build something\n", "start")
+	wantCode(t, r, 1)
+	wantOut(t, r, "could not work out what this would create", "Nothing was changed")
 }

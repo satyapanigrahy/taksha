@@ -20,6 +20,8 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | apply | `tak deploy` | cloud account (AWS account, Azure subscription or GCP project) and region, image, plan summary (adds, changes, destroys and each resource), monthly cost; after approval Taksha applies exactly that saved plan |
 | destroy | `tak destroy` | every resource to delete; `tak approve` asks for the service name |
 
+Prompt start (`tak`, then describe what you want): an AI agent, read-only, lists what the request would create. tak changes nothing at that step, so it has no gate of its own. Anything tak creates on AWS still passes the apply gate in `tak deploy`; anything the person creates is tracked in `.taksha/run.json` until done.
+
 ## In a person's own terminal
 
 When a person runs the guided `tak` (or `tak start`), or `tak publish`, in a real terminal, each gate asks "Approve this step? (y/n)" right there, and the answer is written to `.taksha/log.jsonl` as "(terminal)". This never happens for scripts or for you: without a real terminal, or inside an AI coding agent (Claude Code, Gemini CLI, Codex, or the agent tak itself runs), every gate stops and waits for `tak approve`. Never wrap `tak` in `script`, `expect`, `unbuffer` or any fake terminal to answer gates yourself; the guardrail hook blocks it.

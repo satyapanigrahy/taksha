@@ -245,3 +245,27 @@ func Subject(prompt string) string {
 	}
 	return s
 }
+
+// Query asks the agent a question and returns its answer without letting it
+// change anything: Claude Code gets read-only tools; other agents run as
+// configured, and their instructions say not to change files.
+func Query(prompt string) (string, error) {
+	var bin string
+	var args []string
+	if s := spec(); s == "" || s == "claude" {
+		bin, args = "claude", []string{"-p", OneLine(prompt), "--allowedTools", "Read,Glob,Grep"}
+	} else {
+		bin, args = Command(OneLine(prompt))
+	}
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), "TAKSHA_AGENT_RUN=1")
+	var out, errb strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if signedOut(out.String() + errb.String()) {
+			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
+		}
+		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+	}
+	return out.String(), nil
+}
