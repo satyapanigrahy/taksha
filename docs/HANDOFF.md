@@ -18,6 +18,9 @@ For a fresh session to pick up without re-reading the history. Rules are in `CLA
 - Not yet verified for real: generated workflows on real GitHub Actions; `tak deploy`/`destroy` on real AWS, Azure and GCP.
 - After each release run `go run ./cmd/taktest -tak ../taksha` in tak-tester and log anything new.
 
+## Prompt start (2026-12-06, PR pending)
+`tak` first asks "Choose 1 or 2, or describe what you want". A description goes to the agent read-only (`agent.Query`), which returns the footprint JSON (`internal/footprint`). Per AWS item: use existing, tak creates (only ecs-service is built, via `tak deploy`'s apply gate), or I create it (checklist, run saved in `.taksha/run.json`; next `tak` asks to confirm, then carries on and deletes the file). A rules classifier is planned later as an offline fallback.
+
 ## Cloud resources plan
 Plan: https://claude.ai/artifact/BF7FWzixMce68be6yvSvyo. One `taksha.yaml` spec, `tak add/remove/resources`, a Terraform module per kind and cloud, created under the existing apply gate, plus a new `data` gate for deletes and replaces. Four phases: foundation, postgres + bucket + secret, queue/topic/cache/nosql + guided flow, polish.
 
