@@ -474,6 +474,9 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	}
 	agentChoice := ""
 	if desc != "" {
+		if desc, err = clarify(a, desc); err != nil {
+			return nil, nil, nil, err
+		}
 		if agentChoice, err = askAgent(a); err != nil {
 			return nil, nil, nil, err
 		}
