@@ -952,14 +952,14 @@ func askBase(a asker, path, def string, branches []string) (base, newBranch stri
 			fmt.Fprintf(a.out, "There is no branch %s, and git would not accept it as a new name (%v). Use letters, digits, - _ . and / only, with no spaces: like feature/add-retry.\n", v, err)
 			continue
 		}
-		from := def
-		if !contains(local, from) {
-			from = ""
-			for _, b := range []string{"main", "master", "develop"} {
-				if contains(local, b) {
-					from = b
-					break
-				}
+		// A new work branch starts from the integration branch (the remote's
+		// default, else main, master or develop), never from another feature
+		// branch. Only a repo with none of those falls back to what is checked out.
+		from := integrationBranch(path, local)
+		if from == "" {
+			from = def
+			if !contains(local, from) {
+				from = ""
 			}
 		}
 		if from == "" {
