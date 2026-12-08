@@ -887,33 +887,64 @@ func footprintWaiting(root string) []int {
 	return r.Waiting()
 }
 
-// askBase asks which branch to start from. In a local folder, a name that is
-// not a branch can become the new work branch, started from the default base;
-// the branch gate still asks before anything is created. It returns the base
-// and, when the typed name is to be created, that new branch name.
+// askBase asks which branch to start from. In a local folder tak looks at
+// what was typed: a real branch is used; a near-miss of one ("mian") is
+// offered as a correction; a name git would refuse, or a protected one that
+// does not exist, is explained; anything else is offered as the new work
+// branch (with a feature/ prefix when it has none), started from the default
+// base. The branch gate still asks before anything is created. It returns the
+// base and, when a new branch is to be created, its name.
 func askBase(a asker, path, def string, branches []string) (base, newBranch string, err error) {
 	if path == "" {
 		base, err = a.askValid("Base branch to start from", def, checkBase(path, branches))
 		return base, "", err
 	}
+	local := localBranchNames(path)
 	for {
 		v, err := a.askValid("Base branch to start from", def, func(v string) error {
 			if v == "" {
 				return errors.New("a base branch is needed, like main")
 			}
-			return gitflow.ValidBranch(v)
+			return nil
 		})
 		if err != nil {
 			return "", "", err
 		}
-		if branchExists(path, v) {
+		if contains(local, v) {
 			return v, "", nil
 		}
+		if near := closestBranch(v, local); near != "" {
+			ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Did you mean %s?", v, near), "y")
+			if err != nil {
+				return "", "", err
+			}
+			if ok {
+				return near, "", nil
+			}
+		}
+		if gitflow.Protected[v] {
+			fmt.Fprintf(a.out, "There is no branch %s in %s, and %s is a protected name: work happens on a feature branch. Type an existing branch, or a new name like feature/add-retry.\n", v, filepath.Base(path), v)
+			continue
+		}
+		name := v
+		if !strings.Contains(name, "/") && gitflow.ValidBranch("feature/"+name) == nil {
+			ok, err := a.yesNo(fmt.Sprintf("%q has no prefix. Use feature/%s as the new branch name? (n keeps %s)", name, name, name), "y")
+			if err != nil {
+				return "", "", err
+			}
+			if ok {
+				name = "feature/" + name
+			}
+		}
+		if err := gitflow.ValidBranch(name); err != nil {
+			fmt.Fprintf(a.out, "There is no branch %s, and git would not accept it as a new name (%v). Use letters, digits, - _ . and / only, with no spaces: like feature/add-retry.\n", v, err)
+			continue
+		}
 		from := def
-		if !branchExists(path, from) {
+		if !contains(local, from) {
 			from = ""
 			for _, b := range []string{"main", "master", "develop"} {
-				if branchExists(path, b) {
+				if contains(local, b) {
 					from = b
 					break
 				}
@@ -923,12 +954,12 @@ func askBase(a asker, path, def string, branches []string) (base, newBranch stri
 			fmt.Fprintf(a.out, "There is no branch %s in %s.\n", v, filepath.Base(path))
 			continue
 		}
-		ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Create it as your new work branch, starting from %s?", v, from), "y")
+		ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Create %s as your new work branch, starting from %s?", v, name, from), "y")
 		if err != nil {
 			return "", "", err
 		}
 		if ok {
-			return from, v, nil
+			return from, name, nil
 		}
 	}
 }

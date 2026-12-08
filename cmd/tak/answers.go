@@ -248,3 +248,46 @@ func checkTicket(v string) error {
 	}
 	return errors.New("that looks like a description, not a ticket id. Press Enter here, then type it at the next question")
 }
+
+// localBranchNames lists the local branches of dir.
+func localBranchNames(dir string) []string {
+	cmd := exec.Command("git", "for-each-ref", "--format=%(refname:short)", "refs/heads")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(string(out))
+}
+
+// closestBranch returns the existing branch that v is probably a typo of
+// (one or two edits away, case aside), or "".
+func closestBranch(v string, branches []string) string {
+	best, bestD := "", 3
+	for _, b := range branches {
+		if d := editDistance(strings.ToLower(v), strings.ToLower(b)); d < bestD && (d == 1 || d == 2 && len(b) >= 4) {
+			best, bestD = b, d
+		}
+	}
+	return best
+}
+
+func editDistance(a, b string) int {
+	prev := make([]int, len(b)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(a); i++ {
+		cur := make([]int, len(b)+1)
+		cur[0] = i
+		for j := 1; j <= len(b); j++ {
+			c := 1
+			if a[i-1] == b[j-1] {
+				c = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+c)
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
