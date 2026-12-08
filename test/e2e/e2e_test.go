@@ -1660,14 +1660,14 @@ func TestStartExistingAsksAgainOnWrongAnswers(t *testing.T) {
 	// where: empty, an unreachable URL, then the folder; what: 9, then 1;
 	// base: nope, then default; ticket: a sentence, then empty; requirements
 	// empty; branch: feature/taken (exists), then feature/new; go ahead
-	in := "2\n\nhttps://127.0.0.1:1/x/y.git\n" + dir + "\n9\n1\nnope\n\nadd a search endpoint\n\n\nfeature/taken\nfeature/new\ny\n"
+	in := "2\n\nhttps://127.0.0.1:1/x/y.git\n" + dir + "\n9\n1\nnope\nn\nn\n\nadd a search endpoint\n\n\nfeature/taken\nfeature/new\ny\n"
 	r := e.takIn("", in, "start")
 	wantCode(t, r, 3)
 	wantOut(t, r,
 		"tak needs to know which service",
 		"cannot reach https://127.0.0.1:1/x/y.git",
 		`"9" is not one of the choices`,
-		"there is no branch nope in svc",
+		"There is no branch nope. Create nope as your new work branch, starting from feature/scaffold-svc?",
 		"that looks like a description, not a ticket id",
 		"branch feature/taken already exists in svc",
 		"--path "+dir+" --base feature/scaffold-svc --branch feature/new",
@@ -1834,4 +1834,39 @@ func TestStartPromptAgentGarbageChangesNothing(t *testing.T) {
 	r := e.runIn("", []string{"FAKE_AGENT_PLAN=not json"}, "Build something\n", "start")
 	wantCode(t, r, 1)
 	wantOut(t, r, "could not work out what this would create", "Nothing was changed")
+}
+
+func TestStartCreatesTypedBaseAsNewBranch(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("home/code/svc", "main", map[string]string{"README.md": "# svc\n"})
+	e.vars = append(e.vars, "HOME="+filepath.Join(e.root, "home"), "USERPROFILE="+filepath.Join(e.root, "home"))
+	dir := filepath.Join(e.root, "home/code/svc")
+	// folder path, new feature, typed name is not a branch -> create it, ticket skipped, no prompt
+	r := e.takIn("", "2\n"+dir+"\n1\nfeature/db-connection\n\n\n\ny\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "There is no branch feature/db-connection. Create feature/db-connection as your new work branch, starting from main?",
+		"--base main", "--branch feature/db-connection", "== Gate: branch ==")
+	r = e.tak("", "approve")
+	wantCode(t, r, 0)
+	if got := e.git("home/code/svc", "rev-parse", "--abbrev-ref", "HEAD"); got != "feature/db-connection" {
+		t.Fatalf("branch = %q", got)
+	}
+}
+
+func TestStartBaseBranchGuidance(t *testing.T) {
+	e := newEnv(t)
+	e.localRepo("home/code/svc", "main", map[string]string{"README.md": "# svc\n"})
+	e.vars = append(e.vars, "HOME="+filepath.Join(e.root, "home"), "USERPROFILE="+filepath.Join(e.root, "home"))
+	dir := filepath.Join(e.root, "home/code/svc")
+	// typo of main -> corrected; then a name git refuses, a protected name that
+	// does not exist, and a bare name that gets the feature/ prefix.
+	in := "2\n" + dir + "\n1\nmian\n\n\n\nfeature/x\ny\n"
+	r := e.takIn("", in, "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "There is no branch mian. Did you mean main?", "--base main")
+	in = "2\n" + dir + "\n1\nmy branch!\nn\nmaster\ndb-connection\n\n\n\n\ny\n"
+	r = e.takIn("", in, "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Use feature/my-branch as the new branch? (n keeps my branch!)", "git would not accept it as a new name",
+		"master is a protected name", "Use feature/db-connection as the new branch?", "--branch feature/db-connection")
 }

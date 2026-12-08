@@ -464,7 +464,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 			}
 		}
 	}
-	base, err := a.askValid("Base branch to start from", baseDef, checkBase(path, branches))
+	base, newBranch, err := askBase(a, path, baseDef, branches)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -482,9 +482,20 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if suggested != "" {
 		branchQ = "New branch name (suggested, Enter to accept)"
 	}
-	branch, err := a.askValid(branchQ, suggested, checkNewBranch(path))
-	if err != nil {
-		return nil, nil, nil, err
+	branch := newBranch
+	if branch == "" {
+		if branch, err = a.askValid(branchQ, suggested, checkNewBranch(path)); err != nil {
+			return nil, nil, nil, err
+		}
+		if sug := suggestBranch(branch, localBranchNames(path)); path != "" && sug != "" && sug != branch {
+			ok, err := a.yesNo(fmt.Sprintf("Branch names here are lowercase with an allowed prefix. Use %s instead of %s?", sug, branch), "y")
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if ok {
+				branch = sug
+			}
+		}
 	}
 	var args, plan []string
 	dir, remote := path, true
@@ -883,4 +894,84 @@ func footprintWaiting(root string) []int {
 		return nil
 	}
 	return r.Waiting()
+}
+
+// askBase asks which branch to start from. In a local folder tak looks at
+// what was typed: a real branch is used; a near-miss of one ("mian") is
+// offered as a correction; a name git would refuse, or a protected one that
+// does not exist, is explained; anything else is offered as the new work
+// branch (with a feature/ prefix when it has none), started from the default
+// base. The branch gate still asks before anything is created. It returns the
+// base and, when a new branch is to be created, its name.
+func askBase(a asker, path, def string, branches []string) (base, newBranch string, err error) {
+	if path == "" {
+		base, err = a.askValid("Base branch to start from", def, checkBase(path, branches))
+		return base, "", err
+	}
+	local := localBranchNames(path)
+	for {
+		v, err := a.askValid("Base branch to start from", def, func(v string) error {
+			if v == "" {
+				return errors.New("a base branch is needed, like main")
+			}
+			return nil
+		})
+		if err != nil {
+			return "", "", err
+		}
+		if contains(local, v) {
+			return v, "", nil
+		}
+		if near := closestBranch(v, local); near != "" {
+			ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Did you mean %s?", v, near), "y")
+			if err != nil {
+				return "", "", err
+			}
+			if ok {
+				return near, "", nil
+			}
+		}
+		if gitflow.Protected[v] {
+			fmt.Fprintf(a.out, "There is no branch %s in %s, and %s is a protected name: work happens on a feature branch. Type an existing branch, or a new name like feature/add-retry.\n", v, filepath.Base(path), v)
+			continue
+		}
+		name := v
+		if sug := suggestBranch(v, local); sug == "" {
+			fmt.Fprintf(a.out, "There is no branch %s, and nothing usable is left to build a branch name from. Type an existing branch, or a new name like feature/ABC-123-add-retry.\n", v)
+			continue
+		} else if sug != v {
+			ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Branch names here are lowercase with an allowed prefix (feature/, bugfix/, hotfix/, chore/, ...). Use %s as the new branch? (n keeps %s)", v, sug, v), "y")
+			if err != nil {
+				return "", "", err
+			}
+			if ok {
+				name = sug
+			}
+		}
+		if err := gitflow.ValidBranch(name); err != nil {
+			fmt.Fprintf(a.out, "There is no branch %s, and git would not accept it as a new name (%v). Use letters, digits, - _ . and / only, with no spaces: like feature/add-retry.\n", v, err)
+			continue
+		}
+		from := def
+		if !contains(local, from) {
+			from = ""
+			for _, b := range []string{"main", "master", "develop"} {
+				if contains(local, b) {
+					from = b
+					break
+				}
+			}
+		}
+		if from == "" {
+			fmt.Fprintf(a.out, "There is no branch %s in %s.\n", v, filepath.Base(path))
+			continue
+		}
+		ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Create %s as your new work branch, starting from %s?", v, name, from), "y")
+		if err != nil {
+			return "", "", err
+		}
+		if ok {
+			return from, name, nil
+		}
+	}
 }
