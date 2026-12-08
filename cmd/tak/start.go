@@ -487,6 +487,15 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 		if branch, err = a.askValid(branchQ, suggested, checkNewBranch(path)); err != nil {
 			return nil, nil, nil, err
 		}
+		if sug := suggestBranch(branch, localBranchNames(path)); path != "" && sug != "" && sug != branch {
+			ok, err := a.yesNo(fmt.Sprintf("Branch names here are lowercase with an allowed prefix. Use %s instead of %s?", sug, branch), "y")
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			if ok {
+				branch = sug
+			}
+		}
 	}
 	var args, plan []string
 	dir, remote := path, true
@@ -927,13 +936,16 @@ func askBase(a asker, path, def string, branches []string) (base, newBranch stri
 			continue
 		}
 		name := v
-		if !strings.Contains(name, "/") && gitflow.ValidBranch("feature/"+name) == nil {
-			ok, err := a.yesNo(fmt.Sprintf("%q has no prefix. Use feature/%s as the new branch name? (n keeps %s)", name, name, name), "y")
+		if sug := suggestBranch(v, local); sug == "" {
+			fmt.Fprintf(a.out, "There is no branch %s, and nothing usable is left to build a branch name from. Type an existing branch, or a new name like feature/ABC-123-add-retry.\n", v)
+			continue
+		} else if sug != v {
+			ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Branch names here are lowercase with an allowed prefix (feature/, bugfix/, hotfix/, chore/, ...). Use %s as the new branch? (n keeps %s)", v, sug, v), "y")
 			if err != nil {
 				return "", "", err
 			}
 			if ok {
-				name = "feature/" + name
+				name = sug
 			}
 		}
 		if err := gitflow.ValidBranch(name); err != nil {

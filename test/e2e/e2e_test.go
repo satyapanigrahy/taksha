@@ -1864,9 +1864,9 @@ func TestStartBaseBranchGuidance(t *testing.T) {
 	r := e.takIn("", in, "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "There is no branch mian. Did you mean main?", "--base main")
-	in = "2\n" + dir + "\n1\nmy branch!\nmaster\ndb-connection\n\n\n\n\ny\n"
+	in = "2\n" + dir + "\n1\nmy branch!\nn\nmaster\ndb-connection\n\n\n\n\ny\n"
 	r = e.takIn("", in, "start")
 	wantCode(t, r, 3)
-	wantOut(t, r, "git would not accept it as a new name", "master is a protected name",
-		`"db-connection" has no prefix. Use feature/db-connection`, "--branch feature/db-connection")
+	wantOut(t, r, "Use feature/my-branch as the new branch? (n keeps my branch!)", "git would not accept it as a new name",
+		"master is a protected name", "Use feature/db-connection as the new branch?", "--branch feature/db-connection")
 }
