@@ -1870,3 +1870,16 @@ func TestStartBaseBranchGuidance(t *testing.T) {
 	wantOut(t, r, "Use feature/my-branch as the new branch? (n keeps my branch!)", "git would not accept it as a new name",
 		"master is a protected name", "Use feature/db-connection as the new branch?", "--branch feature/db-connection")
 }
+
+func TestStartNewBranchStartsFromMainNotFromAFeatureBranch(t *testing.T) {
+	e := newEnv(t)
+	dir := e.pushableRepo("svc") // main, with feature/scaffold-svc checked out
+	// base prompt: a new name -> created from main, not from the checked-out feature branch
+	r := e.takIn("", "2\n"+dir+"\n1\nfeature/db-connection\n\n\n\n\ny\n", "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "Create feature/db-connection as your new work branch, starting from main?",
+		"--base main", "--branch feature/db-connection")
+	if strings.Contains(r.out, "starting from feature/scaffold-svc") {
+		t.Fatal("a new branch must not start from another feature branch")
+	}
+}

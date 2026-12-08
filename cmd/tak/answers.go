@@ -291,3 +291,21 @@ func editDistance(a, b string) int {
 	}
 	return prev[len(b)]
 }
+
+// integrationBranch is the branch new work starts from: the remote's default
+// when it exists locally, else main, master or develop; "" when none exists.
+func integrationBranch(dir string, local []string) string {
+	cmd := exec.Command("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+	cmd.Dir = dir
+	if out, err := cmd.Output(); err == nil {
+		if b := strings.TrimPrefix(strings.TrimSpace(string(out)), "origin/"); contains(local, b) {
+			return b
+		}
+	}
+	for _, b := range []string{"main", "master", "develop"} {
+		if contains(local, b) {
+			return b
+		}
+	}
+	return ""
+}
