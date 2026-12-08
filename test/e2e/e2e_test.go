@@ -1883,3 +1883,23 @@ func TestStartNewBranchStartsFromMainNotFromAFeatureBranch(t *testing.T) {
 		t.Fatal("a new branch must not start from another feature branch")
 	}
 }
+
+func TestStartAsksCloudAndDatabaseDetailsBeforeTheAgent(t *testing.T) {
+	e := newEnv(t)
+	dir := e.pushableRepo("svc")
+	// base, ticket, requirements, then the questions: cloud, engine, endpoint,
+	// database, port, username, credentials, config file; agent; branch; go ahead
+	in := "2\n" + dir + "\n1\n\n\ncreate a database connection to postgres\n" +
+		"\n\ndb.example.internal\nemp\n\napp\n\n\n\n\ny\n"
+	r := e.takIn("", in, "start")
+	wantCode(t, r, 3)
+	wantOut(t, r, "This looks like connecting the service to a database",
+		"Which cloud is it on?", "Which database engine?",
+		"Details from the person: Cloud: aws; Engine: postgres; Endpoint: db.example.internal; Database name: emp; Username: app; Credentials come from: AWS Secrets Manager",
+		"never write real passwords", "== Gate: branch ==")
+	// A plain change asks nothing extra.
+	r = e.takIn("", "2\n"+dir+"\n1\n\n\nadd a search endpoint\n\n\ny\n", "start")
+	if strings.Contains(r.out, "This looks like connecting") {
+		t.Fatal("asked cloud questions for a change that connects to nothing")
+	}
+}
