@@ -464,7 +464,7 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 			}
 		}
 	}
-	base, err := a.askValid("Base branch to start from", baseDef, checkBase(path, branches))
+	base, newBranch, err := askBase(a, path, baseDef, branches)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -482,9 +482,11 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	if suggested != "" {
 		branchQ = "New branch name (suggested, Enter to accept)"
 	}
-	branch, err := a.askValid(branchQ, suggested, checkNewBranch(path))
-	if err != nil {
-		return nil, nil, nil, err
+	branch := newBranch
+	if branch == "" {
+		if branch, err = a.askValid(branchQ, suggested, checkNewBranch(path)); err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	var args, plan []string
 	dir, remote := path, true
@@ -883,4 +885,50 @@ func footprintWaiting(root string) []int {
 		return nil
 	}
 	return r.Waiting()
+}
+
+// askBase asks which branch to start from. In a local folder, a name that is
+// not a branch can become the new work branch, started from the default base;
+// the branch gate still asks before anything is created. It returns the base
+// and, when the typed name is to be created, that new branch name.
+func askBase(a asker, path, def string, branches []string) (base, newBranch string, err error) {
+	if path == "" {
+		base, err = a.askValid("Base branch to start from", def, checkBase(path, branches))
+		return base, "", err
+	}
+	for {
+		v, err := a.askValid("Base branch to start from", def, func(v string) error {
+			if v == "" {
+				return errors.New("a base branch is needed, like main")
+			}
+			return gitflow.ValidBranch(v)
+		})
+		if err != nil {
+			return "", "", err
+		}
+		if branchExists(path, v) {
+			return v, "", nil
+		}
+		from := def
+		if !branchExists(path, from) {
+			from = ""
+			for _, b := range []string{"main", "master", "develop"} {
+				if branchExists(path, b) {
+					from = b
+					break
+				}
+			}
+		}
+		if from == "" {
+			fmt.Fprintf(a.out, "There is no branch %s in %s.\n", v, filepath.Base(path))
+			continue
+		}
+		ok, err := a.yesNo(fmt.Sprintf("There is no branch %s. Create it as your new work branch, starting from %s?", v, from), "y")
+		if err != nil {
+			return "", "", err
+		}
+		if ok {
+			return from, v, nil
+		}
+	}
 }
