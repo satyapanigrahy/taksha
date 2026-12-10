@@ -57,6 +57,7 @@ type env struct {
 // fakeAgent stands in for Claude Code: it records the prompt and writes a file.
 const fakeAgent = `#!/bin/sh
 echo "$*" >> "$FAKE_AGENT_LOG"
+case "$*" in *"planning brain of tak"*) n=$(cat "$FAKE_AGENT_LOG.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_AGENT_LOG.n"; sed -n "${n}p" "$FAKE_AGENT_REPLIES"; exit 0 ;; esac
 case "$*" in *"planning step of a deployment tool"*) printf '%s' "$FAKE_AGENT_PLAN"; exit 0 ;; esac
 [ -n "$FAKE_AGENT_NOOP" ] && exit 0
 echo "built by the agent" > AGENT_NOTES.md
@@ -1932,5 +1933,40 @@ func TestIntegrationsListsCatalog(t *testing.T) {
 	wantOut(t, r, "Service Bus queue", "Key Vault")
 	if strings.Contains(r.out, "RDS PostgreSQL") {
 		t.Fatal("azure listing shows AWS entries")
+	}
+}
+
+func TestAgentLoopAsksCloudAndChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	e.git("svc", "init", "-q", "-b", "main")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "app.yaml"), []byte("db: none\n"), 0o644))
+	replies := filepath.Join(e.root, "replies.txt")
+	must(t, os.WriteFile(replies, []byte(strings.Join([]string{
+		`{"plan":["ask cloud","look at files"],"tools":["choose_cloud","list_files"]}`,
+		`{"tool":"list_files","args":{"path":"."}}`,
+		`{"tool":"choose_cloud"}`,
+		`{"tool":"list_files","args":{"path":"."}}`,
+		`{"done":"Cloud is aws; create the db first."}`,
+	}, "\n")+"\n"), 0o644))
+	cmd := exec.Command(takBin, "agent", "connect svc to postgres")
+	cmd.Dir = filepath.Join(e.root, "svc")
+	cmd.Env = append(append([]string{}, e.vars...), "FAKE_AGENT_REPLIES="+replies)
+	cmd.Stdin = strings.NewReader("y\nAWS\ny\n")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("tak agent failed: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Approve this plan?", "Which cloud is this on?", "Cloud is aws", "Nothing was changed"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("output missing %q:\n%s", want, out)
+		}
+	}
+	if st := e.git("svc", "status", "--porcelain"); strings.Contains(st, "AGENT_NOTES") {
+		t.Errorf("agent must not change files: %s", st)
+	}
+	log, _ := os.ReadFile(filepath.Join(e.root, "svc", ".taksha", "agent-log.jsonl"))
+	if !strings.Contains(string(log), `"kind":"done"`) {
+		t.Errorf("audit log missing done entry: %s", log)
 	}
 }
