@@ -57,6 +57,7 @@ Usage:
   tak approve         carry out the step waiting at a gate
   tak reject          cancel it
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
+  tak integrations [aws|azure|gcp]   the cloud services tak can connect a service to
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
   tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
@@ -119,6 +120,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdTest(out)
 	case "doctor":
 		return cmdDoctor(out)
+	case "integrations":
+		return cmdIntegrations(args[1:], out)
 	case "status":
 		return cmdStatus(out)
 	case "version":

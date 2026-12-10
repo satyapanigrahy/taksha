@@ -1,107 +1,276 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"regexp"
+	"io"
+	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/satyapanigrahy/taksha/internal/catalog"
 )
 
-var (
-	dbWords    = regexp.MustCompile(`(?i)\b(database|db|postgres(ql)?|mysql|mariadb|sql ?server|mssql|oracle|mongo(db)?|dynamo(db)?|cosmos|rds|aurora|jdbc|datasource|data source)\b`)
-	queueWords = regexp.MustCompile(`(?i)\b(queue|sqs|sns|kafka|service ?bus|pub ?sub|rabbit(mq)?|topic|event ?hub|kinesis)\b`)
-	cacheWords = regexp.MustCompile(`(?i)\b(cache|redis|elasticache|memcached)\b`)
-)
+// errUnsupported ends the run when the prompt asks for an integration the
+// catalog does not have. Nothing has been created at that point.
+var errUnsupported = errors.New("stopped: that integration is not supported yet")
 
-// clarify asks what the coding agent cannot guess, before it starts: which
-// cloud and which resource when the work is about connecting to one, and a
-// pointer to the right files. Nothing here reads or changes a cloud; the
-// answers are added to the prompt, and the agent is told to read the service's
-// own code and config first and never to write real secrets. Enter skips a
-// question. A prompt that names nothing to connect to is left alone.
+// clarify finds the cloud integrations a prompt asks for in the catalog
+// (internal/catalog), asks that integration's questions, and adds the answers
+// and the catalog's Spring guidance to the prompt for the coding agent. It
+// reads and changes nothing in any cloud. A prompt that names nothing to
+// connect to is left alone; one that names something the catalog does not
+// have ends the run with a message. Enter skips a question, ? shows where to
+// find the answer, and the agent is told never to write real secrets.
 func clarify(a asker, desc string) (string, error) {
-	kind := ""
-	switch {
-	case dbWords.MatchString(desc):
-		kind = "database"
-	case queueWords.MatchString(desc):
-		kind = "queue or topic"
-	case cacheWords.MatchString(desc):
-		kind = "cache"
-	default:
-		return desc, nil
-	}
-	fmt.Fprintf(a.out, "This looks like connecting the service to a %s. A few questions so the agent does not have to guess (Enter skips one):\n", kind)
-	var facts []string
-	add := func(label, v string) {
-		if v != "" {
-			facts = append(facts, label+": "+v)
-		}
-	}
-	cloudDef := "aws"
-	for _, c := range []struct{ re, name string }{{`(?i)\bazure\b|\bservice ?bus\b|\bcosmos\b`, "azure"}, {`(?i)\bgcp\b|google|pub ?sub`, "gcp"}} {
-		if regexp.MustCompile(c.re).MatchString(desc) {
-			cloudDef = c.name
-		}
-	}
-	cloud, err := a.pick("Which cloud is it on? (aws, azure, gcp)", cloudDef, "aws", "azure", "gcp")
+	cat, err := catalog.Load()
 	if err != nil {
 		return "", err
 	}
-	add("Cloud", cloud)
-	secrets := map[string]string{"aws": "AWS Secrets Manager", "azure": "Azure Key Vault", "gcp": "GCP Secret Manager"}[cloud]
-	switch kind {
-	case "database":
-		engines := map[string]string{"aws": "postgres, mysql, aurora, sqlserver, other", "azure": "postgres, mysql, sqlserver, cosmos, other", "gcp": "postgres, mysql, sqlserver, other"}[cloud]
-		def := ""
-		for _, e := range []string{"postgres", "mysql", "sqlserver", "mongo", "cosmos", "oracle"} {
-			if strings.Contains(strings.ToLower(strings.ReplaceAll(desc, " ", "")), e) {
-				def = e
-				break
+	d := cat.Detect(desc)
+	if len(d.Unsupported) > 0 {
+		return "", a.notSupported(cat, "tak has no integration for "+strings.Join(d.Unsupported, ", ")+" yet.")
+	}
+	if len(d.Candidates) == 0 {
+		return desc, nil
+	}
+	cloud, err := pickCloud(a, cat, d)
+	if err != nil {
+		return "", err
+	}
+	byCat := map[string][]catalog.Integration{}
+	var cats []string
+	for _, in := range d.Candidates {
+		if in.Cloud == cloud {
+			if byCat[in.Category] == nil {
+				cats = append(cats, in.Category)
+			}
+			byCat[in.Category] = append(byCat[in.Category], in)
+		}
+	}
+	if len(cats) == 0 {
+		return "", a.notSupported(cat, fmt.Sprintf("tak has nothing for that on %s yet.", cloud))
+	}
+	sort.Strings(cats)
+	// One by one: every possibility is offered in turn. Where the words name
+	// the exact service (say postgres), only that one is offered.
+	var chosen []catalog.Integration
+	for _, c := range cats {
+		list := byCat[c]
+		var narrow []catalog.Integration
+		for _, in := range list {
+			if d.Specific[in.ID] {
+				narrow = append(narrow, in)
 			}
 		}
-		eng, err := a.ask("Which database engine? ("+engines+")", def)
-		if err != nil {
-			return "", err
+		if len(narrow) > 0 {
+			list = narrow
 		}
-		add("Engine", eng)
-		for _, q := range [][2]string{
-			{"Endpoint (host name) of the database, if you have it", "Endpoint"},
-			{"Database name", "Database name"},
-			{"Port (Enter for the engine's default)", "Port"},
-			{"Username (not the password), if you have it", "Username"},
-		} {
-			v, err := a.ask(q[0], "")
+		for _, in := range list {
+			ok, err := a.yesNo(fmt.Sprintf("This looks like connecting the service to %s on %s (%s). Include it? (n skips it)", in.Name, cloud, in.Plain), "y")
 			if err != nil {
 				return "", err
 			}
-			add(q[1], v)
+			if ok {
+				chosen = append(chosen, in)
+			}
 		}
-		how, err := a.ask("How should the service get the password? ("+secrets+", IAM or managed identity, environment variable)", secrets)
-		if err != nil {
-			return "", err
-		}
-		add("Credentials come from", how)
-	default:
-		name, err := a.ask("Name or endpoint of the "+kind+", if you have it", "")
-		if err != nil {
-			return "", err
-		}
-		add("Resource", name)
-		how, err := a.ask("How should the service authenticate? ("+secrets+", IAM or managed identity, environment variable)", "")
-		if err != nil {
-			return "", err
-		}
-		add("Authentication", how)
 	}
-	where, err := a.ask("Which file or module holds the service's config (for example application.yaml)? Enter lets the agent find it", "")
-	if err != nil {
-		return "", err
+	if len(chosen) == 0 {
+		return desc, nil
 	}
-	add("Config lives in", where)
 	out := desc
-	if len(facts) > 0 {
-		out += ". Details from the person: " + strings.Join(facts, "; ")
+	for _, in := range chosen {
+		part, err := askIntegration(a, cat, in)
+		if err != nil {
+			return "", err
+		}
+		out += ". " + part
 	}
 	out += ". First read the service's existing code and config (application.yaml or properties, build file, existing clients) and follow its conventions. Put anything not given above in configuration as an environment variable or placeholder, and never write real passwords or keys into files."
 	return out, nil
+}
+
+func (a asker) notSupported(cat *catalog.Catalog, why string) error {
+	fmt.Fprintf(a.out, "%s\nNothing has been created. tak can connect a Spring Boot service to %d integrations on AWS, Azure and Google Cloud\n(databases, caches, queues, topics, storage, secrets, search and sign-in).\nRun `tak integrations` to see them, or describe the change without that integration.\n", why, len(cat.Integrations))
+	return errUnsupported
+}
+
+func pickCloud(a asker, cat *catalog.Catalog, d catalog.Detection) (string, error) {
+	if len(d.Clouds) == 1 {
+		return d.Clouds[0], nil
+	}
+	def := "aws"
+	if len(d.Clouds) > 1 {
+		def = d.Clouds[0]
+	}
+	return a.pick("Which cloud is it on? ("+strings.Join(cat.CloudIDs(), ", ")+")", def, cat.CloudIDs()...)
+}
+
+// askIntegration asks one integration's questions and returns the prompt text.
+func askIntegration(a asker, cat *catalog.Catalog, in catalog.Integration) (string, error) {
+	fmt.Fprintf(a.out, "\n%s on %s: %s\nA few questions so the agent does not have to guess (Enter skips one, ? says where to find the answer).\n", in.Name, in.Cloud, in.Plain)
+	answers := map[string]string{}
+	var facts []string
+	for _, q := range cat.QuestionsFor(in) {
+		skip := false
+		for k, v := range q.When {
+			if answers[k] != v {
+				skip = true
+			}
+		}
+		if skip {
+			continue
+		}
+		label := "[" + in.Name + "] " + q.Ask
+		v, err := askCatalogQuestion(a, label, q, cat.HelpFor(q.ID, in))
+		if err != nil {
+			return "", err
+		}
+		answers[q.ID] = v
+		if v != "" {
+			facts = append(facts, q.ID+": "+v)
+		}
+	}
+	authLabel := ""
+	for _, au := range in.Auth {
+		if au.Recommended {
+			authLabel = au.Label
+		}
+	}
+	if len(in.Auth) > 1 {
+		var opts []string
+		fmt.Fprintln(a.out, "How should the service sign in?")
+		for i, au := range in.Auth {
+			rec := ""
+			if au.Recommended {
+				rec = " (recommended)"
+			}
+			fmt.Fprintf(a.out, "  %d) %s%s\n", i+1, au.Label, rec)
+			opts = append(opts, strconv.Itoa(i+1))
+		}
+		def := "1"
+		for i, au := range in.Auth {
+			if au.Recommended {
+				def = strconv.Itoa(i + 1)
+			}
+		}
+		n, err := a.pick("["+in.Name+"] Choose a number", def, opts...)
+		if err != nil {
+			return "", err
+		}
+		i, _ := strconv.Atoi(n)
+		authLabel = in.Auth[i-1].Label
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Integration: %s on %s (%s)", in.Name, in.Cloud, in.Plain)
+	if len(facts) > 0 {
+		b.WriteString(". Details from the person: " + strings.Join(facts, "; "))
+	}
+	if authLabel != "" {
+		b.WriteString(". Sign-in: " + authLabel)
+	}
+	if len(in.Spring.Dependencies) > 0 {
+		b.WriteString(". Spring dependencies: " + strings.Join(in.Spring.Dependencies, ", "))
+	}
+	if len(in.Spring.Properties) > 0 {
+		var ps []string
+		for k, v := range in.Spring.Properties {
+			ps = append(ps, k+"="+v)
+		}
+		sort.Strings(ps)
+		b.WriteString(". Properties: " + strings.Join(ps, ", "))
+	}
+	if len(in.Env) > 0 {
+		b.WriteString(". Environment variables: " + strings.Join(in.Env, ", "))
+	}
+	if len(in.Permissions) > 0 {
+		b.WriteString(". Permissions the service needs (report them, do not grant them): " + strings.Join(in.Permissions, "; "))
+	}
+	if in.Note != "" {
+		b.WriteString(". Note: " + in.Note)
+	}
+	return b.String(), nil
+}
+
+// askCatalogQuestion asks one catalog question by its type. "?" prints help.
+func askCatalogQuestion(a asker, label string, q catalog.Question, help string) (string, error) {
+	def := ""
+	if q.Default != nil {
+		def = fmt.Sprint(q.Default)
+	}
+	for try := 0; ; try++ {
+		v, err := a.ask(label, def)
+		if err != nil {
+			return "", err
+		}
+		if v == "?" {
+			h := help
+			if q.Hint != "" {
+				h = q.Hint + " " + h
+			}
+			fmt.Fprintf(a.out, "  %s\n", strings.TrimSpace(h))
+			if try >= maxTries {
+				return "", errors.New("too many help requests")
+			}
+			continue
+		}
+		var bad string
+		switch q.Type {
+		case "number":
+			if _, e := strconv.Atoi(v); v != "" && e != nil {
+				bad = "a number is needed"
+			}
+		case "choice":
+			if v != "" && !containsFold(q.Options, v) {
+				bad = "choose one of: " + strings.Join(q.Options, ", ")
+			}
+		case "yesno":
+			switch strings.ToLower(v) {
+			case "", "y", "yes":
+				if v != "" {
+					v = "yes"
+				}
+			case "n", "no":
+				v = "no"
+			default:
+				bad = "answer yes or no"
+			}
+		}
+		if bad == "" {
+			return v, nil
+		}
+		if try >= maxTries {
+			return "", errors.New(bad)
+		}
+		fmt.Fprintf(a.out, "  %s. Please try again.\n", bad)
+	}
+}
+
+func containsFold(list []string, s string) bool {
+	for _, x := range list {
+		if strings.EqualFold(x, s) {
+			return true
+		}
+	}
+	return false
+}
+
+// cmdIntegrations lists what the catalog can connect a service to.
+func cmdIntegrations(args []string, out io.Writer) error {
+	cat, err := catalog.Load()
+	if err != nil {
+		return err
+	}
+	for _, cl := range cat.Clouds {
+		if len(args) > 0 && !strings.EqualFold(args[0], cl.ID) {
+			continue
+		}
+		fmt.Fprintf(out, "%s:\n", cl.Name)
+		for _, in := range cat.For(cl.ID) {
+			fmt.Fprintf(out, "  %-9s %s\n", in.Category, in.Name)
+		}
+	}
+	fmt.Fprintln(out, "Describe the work in the guided `tak` (for example \"connect to postgres on aws\") and tak asks the right questions.")
+	return nil
 }
