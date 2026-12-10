@@ -1,0 +1,2344 @@
+{
+ "version": 1,
+ "note": "Integrations a Spring Boot (3.x) service can make to EXISTING cloud resources. Tak never asks for secret values, only where they are kept.",
+ "clouds": [
+  {
+   "id": "aws",
+   "name": "AWS",
+   "status": "first"
+  },
+  {
+   "id": "azure",
+   "name": "Azure",
+   "status": "later"
+  },
+  {
+   "id": "gcp",
+   "name": "Google Cloud",
+   "status": "later"
+  }
+ ],
+ "questions": [
+  {
+   "id": "name",
+   "ask": "What is the resource called?",
+   "type": "text",
+   "hint": "The exact name as shown in the cloud console."
+  },
+  {
+   "id": "region",
+   "ask": "Which region is it in?",
+   "type": "text",
+   "hint": "For example us-east-1, centralindia, asia-south1."
+  },
+  {
+   "id": "profile",
+   "ask": "Which environment should get this?",
+   "type": "choice",
+   "options": [
+    "dev",
+    "test",
+    "prod"
+   ],
+   "default": "dev",
+   "hint": "Becomes a Spring profile, so other environments are untouched."
+  },
+  {
+   "id": "wire",
+   "ask": "How should the app learn the settings?",
+   "type": "choice",
+   "options": [
+    "env-vars",
+    "config-file"
+   ],
+   "default": "env-vars",
+   "hint": "env-vars keeps values out of the code and is easiest to undo."
+  },
+  {
+   "id": "access",
+   "ask": "What does the app need to do?",
+   "type": "choice",
+   "options": [
+    "read",
+    "read-write",
+    "admin"
+   ],
+   "default": "read-write",
+   "hint": "Tak asks for the least permission that works."
+  },
+  {
+   "id": "private",
+   "ask": "Can the app reach it over a private network?",
+   "type": "choice",
+   "options": [
+    "yes",
+    "no",
+    "not sure"
+   ],
+   "default": "not sure",
+   "hint": "If no, tak lists the network change as a step for you."
+  },
+  {
+   "id": "secret_ref",
+   "ask": "Where is the password kept? (give the name, never the password)",
+   "type": "text",
+   "hint": "Secret name or ARN/ID. Tak never asks for the password itself."
+  },
+  {
+   "id": "db_name",
+   "ask": "Database name?",
+   "type": "text"
+  },
+  {
+   "id": "db_user",
+   "ask": "Database user the app should use?",
+   "type": "text"
+  },
+  {
+   "id": "port",
+   "ask": "Port?",
+   "type": "number"
+  },
+  {
+   "id": "endpoint",
+   "ask": "Endpoint (host name) of the resource?",
+   "type": "text",
+   "hint": "Copy from the console."
+  },
+  {
+   "id": "test_first",
+   "ask": "Try a connection check before changing code?",
+   "type": "yesno",
+   "default": "yes"
+  },
+  {
+   "id": "existing_code",
+   "ask": "Does the app already have code for this?",
+   "type": "choice",
+   "options": [
+    "no",
+    "yes, replace it",
+    "yes, keep it"
+   ],
+   "default": "no"
+  },
+  {
+   "id": "topic_name",
+   "ask": "Queue / topic / stream name?",
+   "type": "text"
+  },
+  {
+   "id": "dlq",
+   "ask": "Is there a dead-letter queue for failed messages?",
+   "type": "choice",
+   "options": [
+    "yes",
+    "no",
+    "create one later"
+   ],
+   "default": "no"
+  },
+  {
+   "id": "group",
+   "ask": "Consumer group / subscription name?",
+   "type": "text"
+  },
+  {
+   "id": "serialization",
+   "ask": "What format are messages in?",
+   "type": "choice",
+   "options": [
+    "json",
+    "avro",
+    "text"
+   ],
+   "default": "json"
+  },
+  {
+   "id": "container",
+   "ask": "Bucket / container name?",
+   "type": "text"
+  },
+  {
+   "id": "prefix",
+   "ask": "Only a folder (prefix) inside it?",
+   "type": "text",
+   "hint": "Leave blank for the whole thing."
+  },
+  {
+   "id": "ttl",
+   "ask": "Should entries expire?",
+   "type": "choice",
+   "options": [
+    "no",
+    "yes"
+   ],
+   "default": "no"
+  },
+  {
+   "id": "ttl_seconds",
+   "ask": "How many seconds?",
+   "type": "number",
+   "when": {
+    "ttl": "yes"
+   }
+  },
+  {
+   "id": "tls",
+   "ask": "Does it require an encrypted (TLS) connection?",
+   "type": "yesno",
+   "default": "yes"
+  },
+  {
+   "id": "issuer",
+   "ask": "Token issuer URL?",
+   "type": "text",
+   "hint": "The 'iss' value in the tokens."
+  },
+  {
+   "id": "audience",
+   "ask": "Expected audience / client id?",
+   "type": "text"
+  },
+  {
+   "id": "project",
+   "ask": "Which project / subscription / account holds it?",
+   "type": "text",
+   "hint": "GCP project id, Azure subscription, or AWS account id."
+  },
+  {
+   "id": "partition_key",
+   "ask": "Primary (partition) key field?",
+   "type": "text"
+  }
+ ],
+ "integrations": [
+  {
+   "id": "aws-rds-postgres",
+   "cloud": "aws",
+   "name": "RDS PostgreSQL",
+   "category": "database",
+   "plain": "Connect the service to an existing PostgreSQL database.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "org.postgresql:postgresql"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:postgresql://${DB_HOST}:5432/${DB_NAME}",
+     "spring.datasource.username": "${DB_USER}",
+     "spring.datasource.password": "${DB_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password stored in Secrets Manager",
+     "recommended": true
+    },
+    {
+     "id": "iam-db",
+     "label": "IAM database login (no password)",
+     "recommended": false,
+     "note": "Uses the AWS advanced JDBC wrapper."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD"
+   ],
+   "permissions": [
+    "secretsmanager:GetSecretValue (if password in Secrets Manager)",
+    "rds-db:connect (if IAM login)"
+   ],
+   "note": "Needs the database security group to allow the service."
+  },
+  {
+   "id": "aws-rds-mysql",
+   "cloud": "aws",
+   "name": "RDS MySQL / MariaDB",
+   "category": "database",
+   "plain": "Connect the service to an existing MySQL database.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.mysql:mysql-connector-j"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:mysql://${DB_HOST}:3306/${DB_NAME}",
+     "spring.datasource.username": "${DB_USER}",
+     "spring.datasource.password": "${DB_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password stored in Secrets Manager",
+     "recommended": true
+    },
+    {
+     "id": "iam-db",
+     "label": "IAM database login (no password)",
+     "recommended": false,
+     "note": "Uses the AWS advanced JDBC wrapper."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD"
+   ],
+   "permissions": [
+    "secretsmanager:GetSecretValue (if password in Secrets Manager)",
+    "rds-db:connect (if IAM login)"
+   ],
+   "note": "Needs the database security group to allow the service."
+  },
+  {
+   "id": "aws-aurora-postgres",
+   "cloud": "aws",
+   "name": "Aurora PostgreSQL",
+   "category": "database",
+   "plain": "Connect the service to an existing Aurora PostgreSQL database.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "org.postgresql:postgresql"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:postgresql://${DB_HOST}:5432/${DB_NAME}",
+     "spring.datasource.username": "${DB_USER}",
+     "spring.datasource.password": "${DB_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password stored in Secrets Manager",
+     "recommended": true
+    },
+    {
+     "id": "iam-db",
+     "label": "IAM database login (no password)",
+     "recommended": false,
+     "note": "Uses the AWS advanced JDBC wrapper."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD"
+   ],
+   "permissions": [
+    "secretsmanager:GetSecretValue (if password in Secrets Manager)",
+    "rds-db:connect (if IAM login)"
+   ],
+   "note": "Needs the database security group to allow the service."
+  },
+  {
+   "id": "aws-dynamodb",
+   "cloud": "aws",
+   "name": "DynamoDB",
+   "category": "nosql",
+   "plain": "Read and write DynamoDB tables.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-dynamodb"
+    ],
+    "properties": {
+     "spring.cloud.aws.region.static": "${AWS_REGION}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    },
+    {
+     "id": "access-key",
+     "label": "Access key and secret (not recommended)",
+     "recommended": false,
+     "note": "Tak only references where they are stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "partition_key",
+    "ttl",
+    "ttl_seconds"
+   ],
+   "env": [
+    "AWS_REGION",
+    "DYNAMODB_TABLE"
+   ],
+   "permissions": [
+    "dynamodb:GetItem",
+    "PutItem",
+    "Query",
+    "UpdateItem",
+    "DeleteItem on the table"
+   ]
+  },
+  {
+   "id": "aws-elasticache-redis",
+   "cloud": "aws",
+   "name": "ElastiCache (Redis / Valkey)",
+   "category": "cache",
+   "plain": "Use an existing cache.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-redis"
+    ],
+    "properties": {
+     "spring.data.redis.host": "${REDIS_HOST}",
+     "spring.data.redis.port": "${REDIS_PORT}",
+     "spring.data.redis.ssl.enabled": "${REDIS_TLS}",
+     "spring.data.redis.password": "${REDIS_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "auth-token",
+     "label": "Access token kept in Secrets Manager",
+     "recommended": true
+    },
+    {
+     "id": "none",
+     "label": "No password (private network only)",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "port",
+    "tls",
+    "secret_ref"
+   ],
+   "env": [
+    "REDIS_HOST",
+    "REDIS_PORT",
+    "REDIS_TLS",
+    "REDIS_PASSWORD"
+   ],
+   "note": "ElastiCache is private-network only."
+  },
+  {
+   "id": "aws-s3",
+   "cloud": "aws",
+   "name": "S3 bucket",
+   "category": "storage",
+   "plain": "Store and fetch files.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-s3"
+    ],
+    "properties": {
+     "spring.cloud.aws.region.static": "${AWS_REGION}",
+     "app.storage.bucket": "${S3_BUCKET}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    },
+    {
+     "id": "access-key",
+     "label": "Access key and secret (not recommended)",
+     "recommended": false,
+     "note": "Tak only references where they are stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "container",
+    "prefix"
+   ],
+   "env": [
+    "AWS_REGION",
+    "S3_BUCKET"
+   ],
+   "permissions": [
+    "s3:GetObject",
+    "PutObject",
+    "ListBucket as needed"
+   ]
+  },
+  {
+   "id": "aws-sqs",
+   "cloud": "aws",
+   "name": "SQS queue",
+   "category": "queue",
+   "plain": "Send or receive queue messages.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-sqs"
+    ],
+    "properties": {
+     "spring.cloud.aws.region.static": "${AWS_REGION}",
+     "app.queue.name": "${SQS_QUEUE}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    },
+    {
+     "id": "access-key",
+     "label": "Access key and secret (not recommended)",
+     "recommended": false,
+     "note": "Tak only references where they are stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "dlq",
+    "serialization"
+   ],
+   "env": [
+    "AWS_REGION",
+    "SQS_QUEUE"
+   ],
+   "permissions": [
+    "sqs:SendMessage",
+    "ReceiveMessage",
+    "DeleteMessage"
+   ]
+  },
+  {
+   "id": "aws-sns",
+   "cloud": "aws",
+   "name": "SNS topic",
+   "category": "topic",
+   "plain": "Publish to or subscribe from a topic.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-sns"
+    ],
+    "properties": {
+     "spring.cloud.aws.region.static": "${AWS_REGION}",
+     "app.topic.arn": "${SNS_TOPIC_ARN}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    },
+    {
+     "id": "access-key",
+     "label": "Access key and secret (not recommended)",
+     "recommended": false,
+     "note": "Tak only references where they are stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "serialization"
+   ],
+   "env": [
+    "AWS_REGION",
+    "SNS_TOPIC_ARN"
+   ],
+   "permissions": [
+    "sns:Publish",
+    "Subscribe"
+   ]
+  },
+  {
+   "id": "aws-kinesis",
+   "cloud": "aws",
+   "name": "Kinesis stream",
+   "category": "stream",
+   "plain": "Read or write a data stream.",
+   "spring": {
+    "dependencies": [
+     "software.amazon.awssdk:kinesis"
+    ],
+    "properties": {
+     "app.stream.name": "${KINESIS_STREAM}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "group",
+    "serialization"
+   ],
+   "env": [
+    "AWS_REGION",
+    "KINESIS_STREAM"
+   ],
+   "permissions": [
+    "kinesis:PutRecord",
+    "GetRecords",
+    "GetShardIterator"
+   ]
+  },
+  {
+   "id": "aws-msk-kafka",
+   "cloud": "aws",
+   "name": "MSK / Kafka",
+   "category": "stream",
+   "plain": "Produce or consume Kafka topics.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.kafka:spring-kafka",
+     "software.amazon.msk:aws-msk-iam-auth"
+    ],
+    "properties": {
+     "spring.kafka.bootstrap-servers": "${KAFKA_BROKERS}",
+     "spring.kafka.properties.security.protocol": "SASL_SSL",
+     "spring.kafka.properties.sasl.mechanism": "AWS_MSK_IAM",
+     "spring.kafka.properties.sasl.jaas.config": "software.amazon.msk.auth.iam.IAMLoginModule required;",
+     "spring.kafka.properties.sasl.client.callback.handler.class": "software.amazon.msk.auth.iam.IAMClientCallbackHandler"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role",
+     "recommended": true
+    },
+    {
+     "id": "scram",
+     "label": "User name and password in Secrets Manager",
+     "recommended": false
+    },
+    {
+     "id": "none",
+     "label": "No login (private network only)",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "topic_name",
+    "group",
+    "serialization",
+    "secret_ref"
+   ],
+   "env": [
+    "KAFKA_BROKERS"
+   ],
+   "permissions": [
+    "kafka-cluster:Connect",
+    "ReadData",
+    "WriteData"
+   ],
+   "note": "Properties shown are for the IAM login; other logins change them."
+  },
+  {
+   "id": "aws-secrets-manager",
+   "cloud": "aws",
+   "name": "Secrets Manager",
+   "category": "secrets",
+   "plain": "Load secrets into the app at start.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-secrets-manager"
+    ],
+    "properties": {
+     "spring.config.import": "aws-secretsmanager:${SECRET_NAME}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "secret_ref"
+   ],
+   "env": [
+    "SECRET_NAME"
+   ],
+   "permissions": [
+    "secretsmanager:GetSecretValue"
+   ]
+  },
+  {
+   "id": "aws-parameter-store",
+   "cloud": "aws",
+   "name": "Systems Manager Parameter Store",
+   "category": "config",
+   "plain": "Load settings from Parameter Store.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-parameter-store"
+    ],
+    "properties": {
+     "spring.config.import": "aws-parameterstore:/config/${APP}/"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "prefix"
+   ],
+   "env": [
+    "APP"
+   ],
+   "permissions": [
+    "ssm:GetParametersByPath"
+   ]
+  },
+  {
+   "id": "aws-opensearch",
+   "cloud": "aws",
+   "name": "OpenSearch",
+   "category": "search",
+   "plain": "Index and search documents.",
+   "spring": {
+    "dependencies": [
+     "org.opensearch.client:spring-data-opensearch-starter"
+    ],
+    "properties": {
+     "opensearch.uris": "${OPENSEARCH_URL}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (signed requests)",
+     "recommended": true
+    },
+    {
+     "id": "basic",
+     "label": "User name and password in Secrets Manager",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "secret_ref"
+   ],
+   "env": [
+    "OPENSEARCH_URL"
+   ],
+   "permissions": [
+    "es:ESHttp* on the domain"
+   ]
+  },
+  {
+   "id": "aws-documentdb",
+   "cloud": "aws",
+   "name": "DocumentDB (MongoDB)",
+   "category": "nosql",
+   "plain": "Use a MongoDB-compatible database.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-mongodb"
+    ],
+    "properties": {
+     "spring.data.mongodb.uri": "${MONGO_URI}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password in Secrets Manager",
+     "recommended": true
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref",
+    "tls"
+   ],
+   "env": [
+    "MONGO_URI"
+   ]
+  },
+  {
+   "id": "aws-eventbridge",
+   "cloud": "aws",
+   "name": "EventBridge bus",
+   "category": "events",
+   "plain": "Send events to a bus.",
+   "spring": {
+    "dependencies": [
+     "software.amazon.awssdk:eventbridge"
+    ],
+    "properties": {
+     "app.events.bus": "${EVENT_BUS}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name"
+   ],
+   "env": [
+    "EVENT_BUS"
+   ],
+   "permissions": [
+    "events:PutEvents"
+   ]
+  },
+  {
+   "id": "aws-ses",
+   "cloud": "aws",
+   "name": "SES email",
+   "category": "email",
+   "plain": "Send email.",
+   "spring": {
+    "dependencies": [
+     "io.awspring.cloud:spring-cloud-aws-starter-ses"
+    ],
+    "properties": {
+     "spring.cloud.aws.region.static": "${AWS_REGION}",
+     "app.mail.from": "${MAIL_FROM}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint"
+   ],
+   "env": [
+    "MAIL_FROM"
+   ],
+   "permissions": [
+    "ses:SendEmail"
+   ],
+   "note": "The sender address must be verified in SES."
+  },
+  {
+   "id": "aws-lambda",
+   "cloud": "aws",
+   "name": "Lambda function call",
+   "category": "compute",
+   "plain": "Call an existing function.",
+   "spring": {
+    "dependencies": [
+     "software.amazon.awssdk:lambda"
+    ],
+    "properties": {
+     "app.lambda.name": "${LAMBDA_NAME}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "serialization"
+   ],
+   "env": [
+    "LAMBDA_NAME"
+   ],
+   "permissions": [
+    "lambda:InvokeFunction"
+   ]
+  },
+  {
+   "id": "aws-cognito",
+   "cloud": "aws",
+   "name": "Cognito sign-in (verify tokens)",
+   "category": "identity",
+   "plain": "Protect the API with tokens from a Cognito pool.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-oauth2-resource-server"
+    ],
+    "properties": {
+     "spring.security.oauth2.resourceserver.jwt.issuer-uri": "https://cognito-idp.${AWS_REGION}.amazonaws.com/${USER_POOL_ID}"
+    }
+   },
+   "auth": [
+    {
+     "id": "jwt",
+     "label": "Verify tokens (no secret needed)",
+     "recommended": true
+    }
+   ],
+   "questions": [
+    "region",
+    "issuer",
+    "audience",
+    "profile",
+    "wire",
+    "test_first"
+   ],
+   "env": [
+    "AWS_REGION",
+    "USER_POOL_ID"
+   ]
+  },
+  {
+   "id": "aws-kms",
+   "cloud": "aws",
+   "name": "KMS key",
+   "category": "encryption",
+   "plain": "Encrypt and decrypt with a key.",
+   "spring": {
+    "dependencies": [
+     "software.amazon.awssdk:kms"
+    ],
+    "properties": {
+     "app.kms.key-id": "${KMS_KEY_ID}"
+    }
+   },
+   "auth": [
+    {
+     "id": "iam-role",
+     "label": "The service's own AWS role (no keys)",
+     "recommended": true,
+     "note": "Task/instance role; nothing secret in config."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code"
+   ],
+   "env": [
+    "KMS_KEY_ID"
+   ],
+   "permissions": [
+    "kms:Encrypt",
+    "Decrypt",
+    "GenerateDataKey"
+   ]
+  },
+  {
+   "id": "azure-sql",
+   "cloud": "azure",
+   "name": "Azure SQL Database",
+   "category": "database",
+   "plain": "Connect to an existing Azure SQL database.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.microsoft.sqlserver:mssql-jdbc"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:sqlserver://${DB_HOST}:1433;database=${DB_NAME};encrypt=true;authentication=ActiveDirectoryManagedIdentity"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "sql-login",
+     "label": "SQL user and password in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME"
+   ],
+   "note": "The identity must be created as a database user."
+  },
+  {
+   "id": "azure-postgres",
+   "cloud": "azure",
+   "name": "Azure Database for PostgreSQL",
+   "category": "database",
+   "plain": "Connect to an existing PostgreSQL server.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.azure.spring:spring-cloud-azure-starter-jdbc-postgresql"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:postgresql://${DB_HOST}/${DB_NAME}",
+     "spring.datasource.azure.passwordless-enabled": "true"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "password-secret",
+     "label": "Password in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME"
+   ]
+  },
+  {
+   "id": "azure-mysql",
+   "cloud": "azure",
+   "name": "Azure Database for MySQL",
+   "category": "database",
+   "plain": "Connect to an existing MySQL server.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.azure.spring:spring-cloud-azure-starter-jdbc-mysql"
+    ],
+    "properties": {
+     "spring.datasource.url": "jdbc:mysql://${DB_HOST}/${DB_NAME}",
+     "spring.datasource.azure.passwordless-enabled": "true"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "password-secret",
+     "label": "Password in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "DB_HOST",
+    "DB_NAME"
+   ]
+  },
+  {
+   "id": "azure-cosmos",
+   "cloud": "azure",
+   "name": "Cosmos DB",
+   "category": "nosql",
+   "plain": "Read and write Cosmos DB containers.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-cosmos"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.cosmos.endpoint": "${COSMOS_ENDPOINT}",
+     "spring.cloud.azure.cosmos.database": "${COSMOS_DB}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "key",
+     "label": "Account key in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "db_name",
+    "partition_key",
+    "secret_ref"
+   ],
+   "env": [
+    "COSMOS_ENDPOINT",
+    "COSMOS_DB"
+   ]
+  },
+  {
+   "id": "azure-redis",
+   "cloud": "azure",
+   "name": "Azure Cache for Redis",
+   "category": "cache",
+   "plain": "Use an existing cache.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-redis",
+     "com.azure.spring:spring-cloud-azure-starter-data-redis-lettuce"
+    ],
+    "properties": {
+     "spring.data.redis.host": "${REDIS_HOST}",
+     "spring.data.redis.port": "6380",
+     "spring.data.redis.ssl.enabled": "true",
+     "spring.data.redis.azure.passwordless-enabled": "true"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "access-key",
+     "label": "Access key in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "secret_ref"
+   ],
+   "env": [
+    "REDIS_HOST"
+   ]
+  },
+  {
+   "id": "azure-blob",
+   "cloud": "azure",
+   "name": "Blob Storage",
+   "category": "storage",
+   "plain": "Store and fetch files.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-storage-blob"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.storage.blob.account-name": "${STORAGE_ACCOUNT}",
+     "spring.cloud.azure.storage.blob.container-name": "${BLOB_CONTAINER}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "connection-string",
+     "label": "Connection string kept in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "container",
+    "prefix"
+   ],
+   "env": [
+    "STORAGE_ACCOUNT",
+    "BLOB_CONTAINER"
+   ],
+   "permissions": [
+    "Storage Blob Data Contributor / Reader"
+   ]
+  },
+  {
+   "id": "azure-servicebus-queue",
+   "cloud": "azure",
+   "name": "Service Bus queue",
+   "category": "queue",
+   "plain": "Send or receive queue messages.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-servicebus"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.servicebus.namespace": "${SERVICEBUS_NAMESPACE}",
+     "app.queue.name": "${SERVICEBUS_QUEUE}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "connection-string",
+     "label": "Connection string kept in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "dlq",
+    "serialization",
+    "secret_ref"
+   ],
+   "env": [
+    "SERVICEBUS_NAMESPACE",
+    "SERVICEBUS_QUEUE"
+   ],
+   "permissions": [
+    "Azure Service Bus Data Sender / Receiver"
+   ]
+  },
+  {
+   "id": "azure-servicebus-topic",
+   "cloud": "azure",
+   "name": "Service Bus topic",
+   "category": "topic",
+   "plain": "Publish to or subscribe from a topic.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-servicebus"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.servicebus.namespace": "${SERVICEBUS_NAMESPACE}",
+     "app.topic.name": "${SERVICEBUS_TOPIC}",
+     "app.topic.subscription": "${SERVICEBUS_SUBSCRIPTION}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "connection-string",
+     "label": "Connection string kept in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "group",
+    "dlq",
+    "serialization",
+    "secret_ref"
+   ],
+   "env": [
+    "SERVICEBUS_NAMESPACE",
+    "SERVICEBUS_TOPIC",
+    "SERVICEBUS_SUBSCRIPTION"
+   ],
+   "permissions": [
+    "Azure Service Bus Data Sender / Receiver"
+   ]
+  },
+  {
+   "id": "azure-eventhubs",
+   "cloud": "azure",
+   "name": "Event Hubs",
+   "category": "stream",
+   "plain": "Read or write an event stream.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-eventhubs"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.eventhubs.namespace": "${EVENTHUB_NAMESPACE}",
+     "app.eventhub.name": "${EVENTHUB}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "connection-string",
+     "label": "Connection string kept in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "group",
+    "serialization",
+    "secret_ref"
+   ],
+   "env": [
+    "EVENTHUB_NAMESPACE",
+    "EVENTHUB"
+   ],
+   "permissions": [
+    "Azure Event Hubs Data Sender / Receiver"
+   ]
+  },
+  {
+   "id": "azure-eventhubs-kafka",
+   "cloud": "azure",
+   "name": "Event Hubs (Kafka way)",
+   "category": "stream",
+   "plain": "Use Kafka code against Event Hubs.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.kafka:spring-kafka"
+    ],
+    "properties": {
+     "spring.kafka.bootstrap-servers": "${EVENTHUB_NAMESPACE}.servicebus.windows.net:9093",
+     "spring.kafka.properties.security.protocol": "SASL_SSL",
+     "spring.kafka.properties.sasl.mechanism": "PLAIN"
+    }
+   },
+   "auth": [
+    {
+     "id": "connection-string",
+     "label": "Connection string kept in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "topic_name",
+    "group",
+    "secret_ref"
+   ],
+   "env": [
+    "EVENTHUB_NAMESPACE"
+   ],
+   "note": "Event Hubs speaks the Kafka protocol with a connection string."
+  },
+  {
+   "id": "azure-keyvault",
+   "cloud": "azure",
+   "name": "Key Vault",
+   "category": "secrets",
+   "plain": "Load secrets into the app at start.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-keyvault"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.keyvault.secret.property-sources[0].endpoint": "${KEYVAULT_URI}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint"
+   ],
+   "env": [
+    "KEYVAULT_URI"
+   ],
+   "permissions": [
+    "Key Vault Secrets User"
+   ]
+  },
+  {
+   "id": "azure-appconfig",
+   "cloud": "azure",
+   "name": "App Configuration",
+   "category": "config",
+   "plain": "Load settings from App Configuration.",
+   "spring": {
+    "dependencies": [
+     "com.azure.spring:spring-cloud-azure-starter-appconfiguration-config"
+    ],
+    "properties": {
+     "spring.cloud.azure.credential.managed-identity-enabled": "true",
+     "spring.cloud.azure.appconfiguration.stores[0].endpoint": "${APPCONFIG_ENDPOINT}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "prefix"
+   ],
+   "env": [
+    "APPCONFIG_ENDPOINT"
+   ],
+   "permissions": [
+    "App Configuration Data Reader"
+   ]
+  },
+  {
+   "id": "azure-entra",
+   "cloud": "azure",
+   "name": "Microsoft Entra ID (verify tokens)",
+   "category": "identity",
+   "plain": "Protect the API with Entra tokens.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-oauth2-resource-server"
+    ],
+    "properties": {
+     "spring.security.oauth2.resourceserver.jwt.issuer-uri": "https://login.microsoftonline.com/${TENANT_ID}/v2.0"
+    }
+   },
+   "auth": [
+    {
+     "id": "jwt",
+     "label": "Verify tokens (no secret needed)",
+     "recommended": true
+    }
+   ],
+   "questions": [
+    "issuer",
+    "audience",
+    "profile",
+    "wire",
+    "test_first"
+   ],
+   "env": [
+    "TENANT_ID"
+   ]
+  },
+  {
+   "id": "azure-ai-search",
+   "cloud": "azure",
+   "name": "Azure AI Search",
+   "category": "search",
+   "plain": "Index and search documents.",
+   "spring": {
+    "dependencies": [
+     "com.azure:azure-search-documents"
+    ],
+    "properties": {
+     "app.search.endpoint": "${SEARCH_ENDPOINT}"
+    }
+   },
+   "auth": [
+    {
+     "id": "managed-identity",
+     "label": "The service's own Azure identity (no keys)",
+     "recommended": true,
+     "note": "Managed identity on App Service / Container Apps / AKS."
+    },
+    {
+     "id": "key",
+     "label": "Query/admin key in Key Vault",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "secret_ref"
+   ],
+   "env": [
+    "SEARCH_ENDPOINT"
+   ],
+   "permissions": [
+    "Search Index Data Reader / Contributor"
+   ]
+  },
+  {
+   "id": "gcp-cloudsql-postgres",
+   "cloud": "gcp",
+   "name": "Cloud SQL PostgreSQL",
+   "category": "database",
+   "plain": "Connect to an existing PostgreSQL instance.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.google.cloud:spring-cloud-gcp-starter-sql-postgresql"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "spring.cloud.gcp.sql.instance-connection-name": "${SQL_INSTANCE}",
+     "spring.cloud.gcp.sql.database-name": "${DB_NAME}",
+     "spring.datasource.username": "${DB_USER}",
+     "spring.datasource.password": "${DB_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password in Secret Manager",
+     "recommended": true
+    },
+    {
+     "id": "iam-db",
+     "label": "IAM database login (no password)",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "SQL_INSTANCE",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD"
+   ],
+   "permissions": [
+    "roles/cloudsql.client"
+   ],
+   "note": "Instance connection name looks like project:region:instance."
+  },
+  {
+   "id": "gcp-cloudsql-mysql",
+   "cloud": "gcp",
+   "name": "Cloud SQL MySQL",
+   "category": "database",
+   "plain": "Connect to an existing MySQL instance.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-jpa",
+     "com.google.cloud:spring-cloud-gcp-starter-sql-mysql"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "spring.cloud.gcp.sql.instance-connection-name": "${SQL_INSTANCE}",
+     "spring.cloud.gcp.sql.database-name": "${DB_NAME}",
+     "spring.datasource.username": "${DB_USER}",
+     "spring.datasource.password": "${DB_PASSWORD}"
+    }
+   },
+   "auth": [
+    {
+     "id": "password-secret",
+     "label": "Password in Secret Manager",
+     "recommended": true
+    },
+    {
+     "id": "iam-db",
+     "label": "IAM database login (no password)",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "endpoint",
+    "db_name",
+    "db_user",
+    "secret_ref"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "SQL_INSTANCE",
+    "DB_NAME",
+    "DB_USER",
+    "DB_PASSWORD"
+   ],
+   "permissions": [
+    "roles/cloudsql.client"
+   ],
+   "note": "Instance connection name looks like project:region:instance."
+  },
+  {
+   "id": "gcp-spanner",
+   "cloud": "gcp",
+   "name": "Cloud Spanner",
+   "category": "database",
+   "plain": "Use a Spanner database.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-data-spanner"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "spring.cloud.gcp.spanner.instance-id": "${SPANNER_INSTANCE}",
+     "spring.cloud.gcp.spanner.database": "${SPANNER_DB}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "db_name"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "SPANNER_INSTANCE",
+    "SPANNER_DB"
+   ],
+   "permissions": [
+    "roles/spanner.databaseUser"
+   ]
+  },
+  {
+   "id": "gcp-firestore",
+   "cloud": "gcp",
+   "name": "Firestore",
+   "category": "nosql",
+   "plain": "Read and write documents.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-data-firestore"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "partition_key"
+   ],
+   "env": [
+    "GCP_PROJECT"
+   ],
+   "permissions": [
+    "roles/datastore.user"
+   ]
+  },
+  {
+   "id": "gcp-memorystore",
+   "cloud": "gcp",
+   "name": "Memorystore (Redis)",
+   "category": "cache",
+   "plain": "Use an existing cache.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-data-redis"
+    ],
+    "properties": {
+     "spring.data.redis.host": "${REDIS_HOST}",
+     "spring.data.redis.port": "${REDIS_PORT}"
+    }
+   },
+   "auth": [
+    {
+     "id": "none",
+     "label": "No password (private network only)",
+     "recommended": true
+    },
+    {
+     "id": "auth-string",
+     "label": "AUTH string in Secret Manager",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "endpoint",
+    "port",
+    "tls",
+    "secret_ref"
+   ],
+   "env": [
+    "REDIS_HOST",
+    "REDIS_PORT"
+   ],
+   "note": "Needs a VPC connector for Cloud Run."
+  },
+  {
+   "id": "gcp-gcs",
+   "cloud": "gcp",
+   "name": "Cloud Storage bucket",
+   "category": "storage",
+   "plain": "Store and fetch files.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-storage"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "app.storage.bucket": "${GCS_BUCKET}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "container",
+    "prefix"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "GCS_BUCKET"
+   ],
+   "permissions": [
+    "roles/storage.objectAdmin / objectViewer"
+   ]
+  },
+  {
+   "id": "gcp-pubsub",
+   "cloud": "gcp",
+   "name": "Pub/Sub topic and subscription",
+   "category": "topic",
+   "plain": "Publish or subscribe.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-pubsub"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "app.pubsub.topic": "${PUBSUB_TOPIC}",
+     "app.pubsub.subscription": "${PUBSUB_SUBSCRIPTION}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "topic_name",
+    "group",
+    "dlq",
+    "serialization"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "PUBSUB_TOPIC",
+    "PUBSUB_SUBSCRIPTION"
+   ],
+   "permissions": [
+    "roles/pubsub.publisher",
+    "roles/pubsub.subscriber"
+   ]
+  },
+  {
+   "id": "gcp-kafka",
+   "cloud": "gcp",
+   "name": "Managed Kafka",
+   "category": "stream",
+   "plain": "Produce or consume Kafka topics.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.kafka:spring-kafka"
+    ],
+    "properties": {
+     "spring.kafka.bootstrap-servers": "${KAFKA_BROKERS}",
+     "spring.kafka.properties.security.protocol": "SASL_SSL",
+     "spring.kafka.properties.sasl.mechanism": "OAUTHBEARER"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "sasl-plain",
+     "label": "Service account key via SASL (not recommended)",
+     "recommended": false
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "endpoint",
+    "topic_name",
+    "group",
+    "serialization",
+    "secret_ref"
+   ],
+   "env": [
+    "KAFKA_BROKERS"
+   ],
+   "permissions": [
+    "roles/managedkafka.client"
+   ]
+  },
+  {
+   "id": "gcp-secret-manager",
+   "cloud": "gcp",
+   "name": "Secret Manager",
+   "category": "secrets",
+   "plain": "Load secrets into the app at start.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-secretmanager"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "spring.config.import": "sm@"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "secret_ref"
+   ],
+   "env": [
+    "GCP_PROJECT"
+   ],
+   "permissions": [
+    "roles/secretmanager.secretAccessor"
+   ],
+   "note": "Use values as ${sm@secret-name}."
+  },
+  {
+   "id": "gcp-bigquery",
+   "cloud": "gcp",
+   "name": "BigQuery",
+   "category": "analytics",
+   "plain": "Run queries or load rows.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:spring-cloud-gcp-starter-bigquery"
+    ],
+    "properties": {
+     "spring.cloud.gcp.project-id": "${GCP_PROJECT}",
+     "spring.cloud.gcp.bigquery.dataset-name": "${BQ_DATASET}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    },
+    {
+     "id": "key-file",
+     "label": "Service account key file (not recommended)",
+     "recommended": false,
+     "note": "Tak references where the file is stored."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "db_name"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "BQ_DATASET"
+   ],
+   "permissions": [
+    "roles/bigquery.dataViewer",
+    "jobUser"
+   ]
+  },
+  {
+   "id": "gcp-cloud-tasks",
+   "cloud": "gcp",
+   "name": "Cloud Tasks queue",
+   "category": "queue",
+   "plain": "Create tasks that call the service later.",
+   "spring": {
+    "dependencies": [
+     "com.google.cloud:google-cloud-tasks"
+    ],
+    "properties": {
+     "app.tasks.queue": "${TASKS_QUEUE}"
+    }
+   },
+   "auth": [
+    {
+     "id": "workload-identity",
+     "label": "The service's own Google service account (no keys)",
+     "recommended": true,
+     "note": "Attached service account / Workload Identity."
+    }
+   ],
+   "questions": [
+    "name",
+    "region",
+    "private",
+    "access",
+    "profile",
+    "wire",
+    "test_first",
+    "existing_code",
+    "project",
+    "topic_name"
+   ],
+   "env": [
+    "GCP_PROJECT",
+    "TASKS_QUEUE"
+   ],
+   "permissions": [
+    "roles/cloudtasks.enqueuer"
+   ]
+  },
+  {
+   "id": "gcp-identity",
+   "cloud": "gcp",
+   "name": "Google sign-in / Identity Platform (verify tokens)",
+   "category": "identity",
+   "plain": "Protect the API with Google-issued tokens.",
+   "spring": {
+    "dependencies": [
+     "org.springframework.boot:spring-boot-starter-oauth2-resource-server"
+    ],
+    "properties": {
+     "spring.security.oauth2.resourceserver.jwt.issuer-uri": "https://accounts.google.com"
+    }
+   },
+   "auth": [
+    {
+     "id": "jwt",
+     "label": "Verify tokens (no secret needed)",
+     "recommended": true
+    }
+   ],
+   "questions": [
+    "issuer",
+    "audience",
+    "profile",
+    "wire",
+    "test_first"
+   ]
+  }
+ ]
+}
