@@ -9,6 +9,9 @@ What tak offers when someone says "connect my Spring Boot service to a resource"
 4. Ask that integration's questions (`questions` ids, in order; a question with `when` is skipped unless the earlier answer matches).
 5. Then: show the plan (dependency, properties, env vars, permissions), change code on a feature branch, gate before anything touches the repo or cloud.
 
+## Helping the person answer
+Every question has a "where to find it" text (`help` in the catalog), shown with the question. For example the database endpoint says: RDS console > Databases > your DB > Connectivity & security > Endpoint. The most specific text wins: integration id, then `cloud/category`, then cloud, then `any`. A test fails if a question has no help for an integration.
+
 ## Rules
 - Tak asks where a secret is kept (name or ARN), never the value.
 - The recommended sign-in is the service's own cloud identity (no keys). Keys are listed but not recommended.

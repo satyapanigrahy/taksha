@@ -55,3 +55,15 @@ func TestQuestionsFor(t *testing.T) {
 		t.Fatal("aws-sqs missing questions")
 	}
 }
+
+func TestHelpIsSpecific(t *testing.T) {
+	c, _ := Load()
+	pg, _ := c.Find("aws-rds-postgres")
+	if h := c.HelpFor("endpoint", pg); !strings.Contains(h, "RDS") {
+		t.Errorf("endpoint help for RDS should name the RDS console, got %q", h)
+	}
+	kv, _ := c.Find("azure-keyvault")
+	if h := c.HelpFor("endpoint", kv); !strings.Contains(h, "Vault URI") {
+		t.Errorf("endpoint help for Key Vault should name Vault URI, got %q", h)
+	}
+}

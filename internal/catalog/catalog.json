@@ -2340,5 +2340,152 @@
     "test_first"
    ]
   }
- ]
+ ],
+ "help": {
+  "name": {
+   "aws/queue": "AWS console > SQS > Queues. Copy the Name column (not the URL).",
+   "aws/topic": "AWS console > SNS > Topics. Copy the Name; tak finds the ARN.",
+   "aws/storage": "AWS console > S3 > Buckets. Copy the bucket name.",
+   "aws/nosql": "AWS console > DynamoDB > Tables (or DocumentDB > Clusters). Copy the name.",
+   "aws": "Open the service in the AWS console and copy the name from the list. Or run: aws <service> list-...",
+   "azure": "Azure portal > search the service name > open the resource. The name is at the top of its Overview page.",
+   "gcp": "Google Cloud console > open the service from the menu. The name is in the first column of the list.",
+   "any": "The exact name shown in the cloud console."
+  },
+  "region": {
+   "aws": "Top-right corner of the AWS console shows it, e.g. ap-south-1 (Mumbai), us-east-1. Or: aws configure get region.",
+   "azure": "Azure portal > the resource > Overview > Location, e.g. Central India = centralindia.",
+   "gcp": "Google Cloud console > the resource > Details > Region/Location, e.g. asia-south1 (Mumbai).",
+   "any": "Where the resource lives, as shown in the console."
+  },
+  "profile": {
+   "any": "Pick the environment this resource belongs to. If unsure choose dev; nothing else changes."
+  },
+  "wire": {
+   "any": "env-vars: tak adds settings that read from environment variables, so no values sit in code. config-file: values go in application-<env>.yml. Unsure? Take the default."
+  },
+  "access": {
+   "any": "Look at what your code does with it. Only reads: choose read. Writes too: read-write. Tak asks for the smallest permission that works."
+  },
+  "private": {
+   "aws": "Is the app in the same VPC as the resource (or peered)? Check the resource > Connectivity/Networking > VPC and compare with your ECS service or Beanstalk environment's VPC.",
+   "azure": "Check the resource > Networking. If it says 'Public access disabled' or private endpoint, the app needs to be in the same VNet.",
+   "gcp": "Check the resource > Connections/Networking. Private IP only means Cloud Run needs a VPC connector.",
+   "any": "If you are not sure, answer 'not sure' and tak lists what to check."
+  },
+  "secret_ref": {
+   "aws": "AWS console > Secrets Manager > Secrets. Copy the secret name (or ARN). For RDS with 'managed password' it is named rds!db-... Never paste the password.",
+   "azure": "Azure portal > Key vaults > your vault > Secrets. Copy the secret name. Never paste the value.",
+   "gcp": "Google Cloud console > Security > Secret Manager. Copy the secret name. Never paste the value.",
+   "any": "Give the name of the secret, not its value."
+  },
+  "db_name": {
+   "aws/database": "RDS console > your database > Configuration > 'DB name'. Blank there means the default (postgres / mysql); or ask a teammate or run \\l in psql.",
+   "azure/database": "Azure portal > your server > Databases. Copy the database name from the list.",
+   "gcp/database": "Cloud SQL > your instance > Databases tab. Copy the name.",
+   "azure/nosql": "Cosmos DB > Data Explorer. Database names are listed on the left.",
+   "gcp/analytics": "BigQuery > Explorer > expand the project; the dataset is the next level.",
+   "any": "The database name inside the server."
+  },
+  "db_user": {
+   "any": "The user your app logs in as. Ask your DBA or check the secret that holds the password; it often has a username field too. Not the admin user if you can avoid it."
+  },
+  "port": {
+   "any": "Usually 5432 PostgreSQL, 3306 MySQL, 6379 Redis (6380 on Azure with TLS), 9092/9094 Kafka. The console shows it next to the endpoint."
+  },
+  "endpoint": {
+   "aws/database": "RDS console > Databases > your DB > Connectivity & security > Endpoint (e.g. mydb.abc123.ap-south-1.rds.amazonaws.com). For Aurora use the Writer endpoint.",
+   "aws/cache": "ElastiCache console > your cluster > 'Primary endpoint' (host only, no :port).",
+   "aws/stream": "MSK console > your cluster > View client information > Bootstrap servers (private endpoint, IAM or TLS as needed).",
+   "aws/search": "OpenSearch console > your domain > Domain endpoint (https://...).",
+   "aws/email": "SES console > Identities. Use a verified address you own, e.g. no-reply@yourcompany.com.",
+   "aws": "Open the resource in the AWS console and look for 'Endpoint' on its Connectivity or Details tab.",
+   "azure/database": "Azure portal > your server > Overview > 'Server name' (e.g. myserver.database.windows.net). Not the full connection string.",
+   "azure/nosql": "Cosmos DB > Keys (or Overview) > URI (https://myaccount.documents.azure.com:443/).",
+   "azure/cache": "Azure Cache for Redis > Overview > Host name (\u2026redis.cache.windows.net).",
+   "azure/secrets": "Key vaults > your vault > Overview > Vault URI (https://myvault.vault.azure.net/).",
+   "azure/config": "App Configuration > Overview > Endpoint (https://myconfig.azconfig.io).",
+   "azure/search": "AI Search > Overview > Url (https://mysearch.search.windows.net).",
+   "azure/stream": "Event Hubs > your namespace > Overview > Host name / Fully qualified namespace.",
+   "gcp/database": "Cloud SQL > your instance > Overview > 'Connection name' (project:region:instance).",
+   "gcp/cache": "Memorystore > your instance > Primary endpoint IP and port.",
+   "gcp/stream": "Managed Service for Apache Kafka > your cluster > Configuration > Bootstrap address.",
+   "any": "Copy it from the resource's Overview or Connectivity page in the console."
+  },
+  "test_first": {
+   "any": "Yes: tak checks it can reach the resource using your own sign-in, before touching any code. If it fails, nothing is changed."
+  },
+  "existing_code": {
+   "any": "Search your project for the client class (e.g. DataSource, KafkaTemplate, S3Client). Not sure? choose no and tak reports what it finds."
+  },
+  "topic_name": {
+   "aws/queue": "SQS console > Queues > Name column (the URL ends with it).",
+   "aws/topic": "SNS console > Topics > Name.",
+   "aws/stream": "Kinesis console > Data streams > name; for Kafka ask your platform team or run kafka-topics --list.",
+   "azure/queue": "Service Bus > your namespace > Queues > Name.",
+   "azure/topic": "Service Bus > your namespace > Topics > Name.",
+   "azure/stream": "Event Hubs > your namespace > Event Hubs > Name.",
+   "gcp/topic": "Pub/Sub > Topics > Topic ID (the last part of projects/.../topics/NAME).",
+   "gcp/queue": "Cloud Tasks > Queues > Name.",
+   "gcp/stream": "Ask your platform team or use the cluster's Topics tab.",
+   "aws/events": "EventBridge > Event buses > Name (default bus is 'default').",
+   "any": "The queue, topic or stream name in the console."
+  },
+  "dlq": {
+   "any": "A dead-letter queue catches messages that keep failing. Check the queue's settings: AWS SQS > Dead-letter queue; Service Bus > Dead-letter; Pub/Sub > Subscription > Dead lettering. Unsure? choose no."
+  },
+  "group": {
+   "azure/topic": "Service Bus > your topic > Subscriptions. Use that subscription name.",
+   "gcp/topic": "Pub/Sub > Subscriptions > Subscription ID.",
+   "aws/stream": "A name for this app's reading position, e.g. the service name. Kafka: ask your team; it must be unique to your service.",
+   "any": "A name that identifies this service as a reader, usually the service name. Existing readers use the same name only if they should share the work."
+  },
+  "serialization": {
+   "any": "Check an existing message in the console (SQS 'Poll for messages', Service Bus Explorer, Pub/Sub 'Pull'). Curly braces = json."
+  },
+  "container": {
+   "aws": "S3 console > Buckets > Name (just the name, not s3://).",
+   "azure": "Storage accounts > your account > Containers > container name. The account name is asked separately.",
+   "gcp": "Cloud Storage > Buckets > Name (no gs://).",
+   "any": "The bucket or container name."
+  },
+  "prefix": {
+   "any": "A folder path inside it, such as invoices/2026/. Leave blank to use the whole bucket."
+  },
+  "ttl": {
+   "any": "Expiry deletes entries after a time. Check the table or cache settings, or answer no if you do not need it."
+  },
+  "ttl_seconds": {
+   "any": "How long an entry lives. 3600 = 1 hour, 86400 = 1 day."
+  },
+  "tls": {
+   "aws/cache": "ElastiCache > cluster > Details > 'Encryption in transit'. Enabled = yes.",
+   "azure/cache": "Azure Cache for Redis always uses TLS on port 6380: yes.",
+   "any": "Look for 'encryption in transit' or 'SSL required' on the resource. Unsure? yes is the safe answer."
+  },
+  "issuer": {
+   "aws": "Cognito > User pools > your pool. Issuer is https://cognito-idp.<region>.amazonaws.com/<User pool ID>.",
+   "azure": "Entra ID > App registrations > your app > Endpoints > OpenID Connect metadata. The 'issuer' value inside it, e.g. https://login.microsoftonline.com/<tenant-id>/v2.0.",
+   "gcp": "https://accounts.google.com for Google tokens; for Identity Platform it is https://securetoken.google.com/<project-id>.",
+   "any": "The 'iss' field of one of your tokens (paste it into jwt.io to see)."
+  },
+  "audience": {
+   "aws": "Cognito > your pool > App integration > App clients > Client ID.",
+   "azure": "Entra ID > App registrations > your API > Overview > Application (client) ID, or its Application ID URI.",
+   "gcp": "The OAuth client ID in APIs & Services > Credentials.",
+   "any": "The 'aud' field of one of your tokens."
+  },
+  "project": {
+   "aws": "AWS account id: click your name at the top right of the console (12 digits).",
+   "azure": "Azure portal > Subscriptions > Subscription ID.",
+   "gcp": "Google Cloud console > top bar project picker > the Project ID column (not the name).",
+   "any": "The account or project that owns the resource."
+  },
+  "partition_key": {
+   "aws": "DynamoDB > Tables > your table > Overview > Partition key.",
+   "azure": "Cosmos DB > Data Explorer > your container > Settings > Partition key.",
+   "gcp": "Firestore has no partition key: leave blank.",
+   "any": "The field that identifies a record."
+  }
+ }
 }

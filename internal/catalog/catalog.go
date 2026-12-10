@@ -68,6 +68,10 @@ type Catalog struct {
 	Clouds       []Cloud       `json:"clouds"`
 	Questions    []Question    `json:"questions"`
 	Integrations []Integration `json:"integrations"`
+	// Help tells the person where to find the answer to each question.
+	// Per question, the most specific key wins: integration id, then
+	// "cloud/category", then cloud, then "any".
+	Help map[string]map[string]string `json:"help"`
 }
 
 // Load parses and checks the embedded catalog.
@@ -123,7 +127,31 @@ func (c *Catalog) Validate() error {
 			}
 		}
 	}
+	for id := range c.Help {
+		if !qs[id] {
+			return fmt.Errorf("help for unknown question %q", id)
+		}
+	}
+	for _, in := range c.Integrations {
+		for _, id := range in.Questions {
+			if c.HelpFor(id, in) == "" {
+				return fmt.Errorf("%s: no help for question %q", in.ID, id)
+			}
+		}
+	}
 	return nil
+}
+
+// HelpFor says where the person finds the answer to a question for this
+// integration, e.g. which console page shows the endpoint.
+func (c *Catalog) HelpFor(question string, in Integration) string {
+	h := c.Help[question]
+	for _, k := range []string{in.ID, in.Cloud + "/" + in.Category, in.Cloud, "any"} {
+		if t := h[k]; t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // For returns the integrations for one cloud, sorted by category then name.
