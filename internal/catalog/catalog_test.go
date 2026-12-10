@@ -67,3 +67,40 @@ func TestHelpIsSpecific(t *testing.T) {
 		t.Errorf("endpoint help for Key Vault should name Vault URI, got %q", h)
 	}
 }
+
+func TestEveryIntegrationHasKeywords(t *testing.T) {
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, in := range c.Integrations {
+		if len(keywords[in.ID]) == 0 {
+			t.Errorf("%s has no keywords", in.ID)
+		}
+	}
+	for id := range keywords {
+		if _, ok := c.Find(id); !ok {
+			t.Errorf("keywords for unknown integration %s", id)
+		}
+	}
+}
+
+func TestDetect(t *testing.T) {
+	c, _ := Load()
+	d := c.Detect("connect employee service to postgres in aws")
+	if len(d.Clouds) != 1 || d.Clouds[0] != "aws" || !d.Specific["aws-rds-postgres"] || d.Specific["aws-aurora-postgres"] {
+		t.Fatalf("%+v", d)
+	}
+	if d := c.Detect("send events to a queue"); len(d.Candidates) < 2 || len(d.Specific) != 0 {
+		t.Fatalf("generic queue: %+v", d)
+	}
+	if d := c.Detect("add a cache in front of it"); len(d.Candidates) == 0 {
+		t.Fatal("cache is a category word and should be offered for confirmation")
+	}
+	if d := c.Detect("read from Oracle and RabbitMQ"); len(d.Unsupported) != 2 {
+		t.Fatalf("%+v", d)
+	}
+	if d := c.Detect("fix the null pointer in the controller"); len(d.Candidates) != 0 || len(d.Unsupported) != 0 {
+		t.Fatalf("%+v", d)
+	}
+}

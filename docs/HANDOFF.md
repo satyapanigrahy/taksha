@@ -6,6 +6,9 @@ For a fresh session to pick up without re-reading the history. Rules are in `CLA
 - Latest release: **v0.3.12**. PR #36 (stop a PR with no changes before the gate) is merged but untagged. **v0.3.13** is next; Satya pushes tags.
 - Windows retest of `employee-service` (option 2 → 2) on the latest release is still due from Satya.
 
+## Integration catalog in the guided flow (2026-12-10)
+`clarify` (cmd/tak/clarify.go) now uses `internal/catalog`: `Detect` matches the prompt to integrations (keywords in `catalog/match.go`), tak confirms ("This looks like ... Right?"), asks that integration's questions (`?` shows where to find the answer), and adds the answers plus Spring dependencies/properties/env/permissions to the agent prompt. A technology or cloud not in the catalog (oracle, rabbitmq...) prints a message and ends before anything is created. `tak integrations [cloud]` lists them. Matching is keyword based; an LLM classifier is a later fallback.
+
 ## Release steps
 1. Work on a feature branch; `bash test/run-all.sh --quick` must pass; open the PR with `gh api repos/satyapanigrahy/taksha/pulls` (GraphQL is blocked in cloud sessions). Satya merges.
 2. Satya tags: `git switch main && git pull origin main && git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow runs GoReleaser and warms the Go module mirror.

@@ -1884,22 +1884,53 @@ func TestStartNewBranchStartsFromMainNotFromAFeatureBranch(t *testing.T) {
 	}
 }
 
-func TestStartAsksCloudAndDatabaseDetailsBeforeTheAgent(t *testing.T) {
+func TestStartAsksCatalogQuestionsBeforeTheAgent(t *testing.T) {
 	e := newEnv(t)
 	dir := e.pushableRepo("svc")
-	// base, ticket, requirements, then the questions: cloud, engine, endpoint,
-	// database, port, username, credentials, config file; agent; branch; go ahead
+	// base, ticket, requirements, then: cloud, confirm, the 12 RDS PostgreSQL
+	// questions (endpoint, database, user set), sign-in; agent; branch; go ahead
 	in := "2\n" + dir + "\n1\n\n\ncreate a database connection to postgres\n" +
-		"\n\ndb.example.internal\nemp\n\napp\n\n\n\n\ny\n"
+		"\n\n" + "\n\n\n\n\n\n\n\n" + "db.example.internal\nemp\napp\n\n\n" + "\n\ny\n"
 	r := e.takIn("", in, "start")
 	wantCode(t, r, 3)
-	wantOut(t, r, "This looks like connecting the service to a database",
-		"Which cloud is it on?", "Which database engine?",
-		"Details from the person: Cloud: aws; Engine: postgres; Endpoint: db.example.internal; Database name: emp; Username: app; Credentials come from: AWS Secrets Manager",
+	wantOut(t, r, "Which cloud is it on?", "connecting the service to RDS PostgreSQL on aws",
+		"[RDS PostgreSQL] What is the resource called?",
+		"Integration: RDS PostgreSQL on aws", "endpoint: db.example.internal; db_name: emp; db_user: app",
+		"Spring dependencies: org.springframework.boot:spring-boot-starter-data-jpa",
 		"never write real passwords", "== Gate: branch ==")
 	// A plain change asks nothing extra.
-	r = e.takIn("", "2\n"+dir+"\n1\n\n\nadd a search endpoint\n\n\ny\n", "start")
-	if strings.Contains(r.out, "This looks like connecting") {
-		t.Fatal("asked cloud questions for a change that connects to nothing")
+	r = e.takIn("", "2\n"+dir+"\n1\n\n\nadd a retry to the controller\n\n\ny\n", "start")
+	if strings.Contains(r.out, "connecting the service to") {
+		t.Fatal("asked integration questions for a change that connects to nothing")
+	}
+}
+
+func TestStartOffersEachIntegrationInTurn(t *testing.T) {
+	e := newEnv(t)
+	dir := e.pushableRepo("svc")
+	r := e.takIn("", "2\n"+dir+"\n1\n\n\nconnect to postgres and a queue on aws\nn\nn\n", "start")
+	wantOut(t, r, "connecting the service to RDS PostgreSQL on aws", "connecting the service to SQS queue on aws")
+	if strings.Contains(r.out, "What is the resource called?") {
+		t.Fatal("asked questions for an integration the person declined")
+	}
+}
+
+func TestStartStopsOnIntegrationNotInCatalog(t *testing.T) {
+	e := newEnv(t)
+	dir := e.pushableRepo("svc")
+	r := e.takIn("", "2\n"+dir+"\n1\n\n\nread orders from oracle and rabbitmq\n", "start")
+	wantOut(t, r, "tak has no integration for oracle, rabbitmq yet.", "Nothing has been created", "tak integrations")
+	if r.code == 0 || r.code == 3 || strings.Contains(r.out, "== Gate") {
+		t.Fatalf("must stop before any gate, got %d", r.code)
+	}
+}
+
+func TestIntegrationsListsCatalog(t *testing.T) {
+	e := newEnv(t)
+	r := e.tak("", "integrations", "azure")
+	wantCode(t, r, 0)
+	wantOut(t, r, "Service Bus queue", "Key Vault")
+	if strings.Contains(r.out, "RDS PostgreSQL") {
+		t.Fatal("azure listing shows AWS entries")
 	}
 }
