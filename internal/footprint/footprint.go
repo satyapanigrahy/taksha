@@ -48,21 +48,28 @@ type Footprint struct {
 	Items  []Item `json:"items"`
 	Unsure bool   `json:"unsure"` // true: the prompt is too vague to rule out cloud changes
 	Note   string `json:"note,omitempty"`
+	// Needs is access someone with cloud permissions must grant (a secret
+	// read, network access). tak never creates or changes cloud resources.
+	Needs []string `json:"needs,omitempty"`
 }
 
 // Query asks a read-only AI agent a question and returns its answer.
 type Query func(prompt string) (string, error)
 
 // Instruction is what the agent is told. It must answer with JSON only.
+// tak only connects services to resources that already exist: it never
+// creates cloud resources, so the answer lists what to connect to and what
+// access someone else must grant.
 func Instruction(prompt string) string {
-	return "You are the planning step of a deployment tool. Do not change any files and do not run commands. " +
-		"Read the user's request below and list EVERYTHING it would create or change, being thorough: " +
-		"AWS resources (databases, buckets, queues, topics, caches, secrets, IAM roles and policies, networking, " +
-		"compute such as ECS, Lambda or Beanstalk, logs, DNS, certificates), repo files and branches, and GitHub objects (repo, PR, workflows). " +
-		"Include resources that are implied but not named, such as an IAM role for a service or a log group. " +
-		"If the request is too vague to rule out AWS changes, set \"unsure\" to true. " +
-		"Answer with one JSON object and nothing else, in this shape: " +
-		`{"intent":"new|change|publish|deploy|other","unsure":false,"note":"one short sentence","items":[{"group":"aws|repo|github","kind":"postgres","name":"suggested-name","detail":"why, and key settings"}]}. ` +
+	return "You are the planning step of a tool that connects an existing service to EXISTING cloud resources. " +
+		"The tool never creates or changes cloud resources: a company's cloud team does that. " +
+		"Do not change any files and do not run commands. Be brief. " +
+		"Read the user's request below and answer with one JSON object and nothing else, in this shape: " +
+		`{"intent":"new|change|publish|deploy|other","unsure":false,"note":"one short sentence","items":[{"group":"aws|repo|github","kind":"postgres","name":"suggested-name","detail":""}],"needs":["short access someone must grant"]}. ` +
+		`"items" with group "aws" are ONLY the existing resources the service must connect to (a database, queue, bucket, secret, cache, topic), at most 5, with no detail. ` +
+		`Never list IAM roles, security groups, networking, log groups or anything that would be created or changed in the cloud as items: put the access the service needs in "needs" (at most 4 short phrases, for example "read access to the database secret", "network access from the service to the database"). ` +
+		`Group "repo" items are the code and config changes in the service's repo, at most 4, short names only (for example "database driver", "connection code", "config"). ` +
+		"Set \"unsure\" to true only if the request is too vague to tell what to connect to. " +
 		"intent: new = build a new service, change = change an existing service, publish = push existing code to GitHub, deploy = run or deploy it in the cloud, other = anything else.\n\nUser's request:\n" + prompt
 }
 
@@ -94,6 +101,9 @@ func Parse(out string) (Footprint, error) {
 			it.Kind = "resource"
 		}
 		it.Status = Pending
+	}
+	if len(f.Needs) > 6 {
+		f.Needs = f.Needs[:6]
 	}
 	return f, nil
 }

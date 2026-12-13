@@ -105,7 +105,7 @@ func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
 		} else {
 			if _, saved := a.mem.saved["Choose 1 or 2, or describe what you want"]; !(saved && a.mem.reuse) {
 				fmt.Fprintln(out, "Taksha: what are we working on?")
-				fmt.Fprintln(out, "  Describe it in your own words, and tak lists everything it would create before anything runs.")
+				fmt.Fprintln(out, "  Describe it in your own words. tak connects existing services to existing resources; it never creates cloud resources.")
 				fmt.Fprintln(out, "  Or type 1 (a new service) or 2 (an existing service).")
 			}
 			answer, err = a.askValid("Choose 1 or 2, or describe what you want", "", func(v string) error {

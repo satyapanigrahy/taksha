@@ -58,7 +58,7 @@ type env struct {
 const fakeAgent = `#!/bin/sh
 echo "$*" >> "$FAKE_AGENT_LOG"
 case "$*" in *"planning brain of tak"*) n=$(cat "$FAKE_AGENT_LOG.n" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$FAKE_AGENT_LOG.n"; sed -n "${n}p" "$FAKE_AGENT_REPLIES"; exit 0 ;; esac
-case "$*" in *"planning step of a deployment tool"*) printf '%s' "$FAKE_AGENT_PLAN"; exit 0 ;; esac
+case "$*" in *"planning step of a tool that connects"*) printf '%s' "$FAKE_AGENT_PLAN"; exit 0 ;; esac
 [ -n "$FAKE_AGENT_NOOP" ] && exit 0
 echo "built by the agent" > AGENT_NOTES.md
 `
@@ -1782,52 +1782,39 @@ func TestChangePRAfterItsChangesAreInMainSaysSo(t *testing.T) {
 const planJSON = `Sure: {"intent":"new","unsure":false,"note":"a new orders service","items":[` +
 	`{"group":"aws","kind":"postgres","name":"orders-db","detail":"small, private"},` +
 	`{"group":"aws","kind":"sqs","name":"orders-events","detail":"standard queue"},` +
-	`{"group":"repo","kind":"files","name":"orders-api","detail":"Spring Boot service"}]}`
+	`{"group":"repo","kind":"files","name":"orders-api","detail":"Spring Boot service"}],` +
+	`"needs":["read access to the database secret","network access from the service to the database"]}`
 
-func TestStartPromptListsFootprintAndWaitsForYouThenResumes(t *testing.T) {
+func TestStartPromptConnectsToExistingOnlyNeverCreates(t *testing.T) {
 	e := newEnv(t)
 	plan := []string{"FAKE_AGENT_PLAN=" + planJSON}
-	// description; postgres: I create it (3); queue: use existing (1) + ARN
-	r := e.runIn("", plan, "Build an orders API with a postgres db and a queue\n3\n1\narn:aws:sqs:ap-south-1:1:orders\n", "start")
-	wantCode(t, r, 0)
-	wantOut(t, r, "This is everything your request would create or change:", "postgres orders-db", "sqs orders-events",
-		"Create these on AWS yourself:", "1. Create postgres named orders-db", "run `tak` here again")
-	if strings.Contains(r.out, "Create sqs") {
-		t.Fatalf("an existing queue must not be on the checklist:\n%s", r.out)
-	}
-	if !exists(e, ".taksha/run.json") {
-		t.Fatal("run was not saved")
-	}
-	if exists(e, "orders-api") {
-		t.Fatal("nothing may be created while waiting")
-	}
-	// Not created yet: still waiting, nothing else asked.
-	r = e.runIn("", plan, "n\n", "start")
-	wantCode(t, r, 0)
-	wantOut(t, r, "Have you created postgres orders-db?", "Create these on AWS yourself:")
-	// Created: the run carries on with the saved prompt; tracking stops at the code gate.
-	r = e.runIn("", plan, "y\n\n\n\n\n\n\n\n", "start")
+	// description; then the name or ARN of each existing resource; then the usual questions
+	r := e.runIn("", plan, "Build an orders API with a postgres db and a queue\norders-db\narn:aws:sqs:ap-south-1:1:orders\n\n\n\n\n\n\n\n", "start")
 	wantCode(t, r, 3)
-	wantOut(t, r, "Everything it needed on AWS is in place", "Your prompt: Build an orders API with a postgres db and a queue (saved)", "Command: tak new orders-api")
-	if exists(e, ".taksha/run.json") {
-		t.Fatal("tracking must stop once the run is complete")
-	}
+	wantOut(t, r, "tak only connects things that already exist. It never creates cloud resources.",
+		"Connects to (on AWS): postgres orders-db, sqs orders-events",
+		"Your cloud team must grant: read access to the database secret; network access from the service to the database",
+		"Name or ARN of the existing postgres orders-db", "Command: tak new orders-api")
 }
 
-func TestStartPromptTakCreatesAddsToPlan(t *testing.T) {
+func TestStartPromptOffersNoCreateOption(t *testing.T) {
 	e := newEnv(t)
-	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"aws","kind":"ecs-service","name":"orders","detail":"fargate"}]}`}
-	r := e.runIn("", plan, "Run an orders API on ECS\n2\n\n\n\n\n\n\n\n", "start")
+	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"aws","kind":"ecs-service","name":"orders"}]}`}
+	r := e.runIn("", plan, "Run an orders API on ECS\norders-svc\n\n\n\n\n\n\n\n", "start")
 	wantCode(t, r, 3)
-	wantOut(t, r, "AWS ecs-service orders is created later by `tak deploy`, behind its apply gate")
+	for _, bad := range []string{"Let tak create it", "I will create it myself", "Create these on AWS yourself"} {
+		if strings.Contains(r.out, bad) {
+			t.Fatalf("tak must never offer to create cloud resources (%q):\n%s", bad, r.out)
+		}
+	}
+	wantOut(t, r, "Name or ARN of the existing ecs-service orders")
 }
 
-func TestStartPromptUnknownKindIsGuidedNotCreated(t *testing.T) {
+func TestStartPromptUnknownKindIsAskedAsExisting(t *testing.T) {
 	e := newEnv(t)
 	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"weird","kind":"kinesis","name":"s"}]}`}
-	r := e.runIn("", plan, "Stream events\n2\n", "start")
-	wantCode(t, r, 0)
-	wantOut(t, r, "On AWS:", "tak cannot create kinesis yet", "Create these on AWS yourself:")
+	r := e.runIn("", plan, "Stream events\n\n", "start")
+	wantOut(t, r, "Connects to (on AWS): kinesis s", "Name or ARN of the existing kinesis s", "ask your cloud team to create it first")
 }
 
 func TestStartPromptAgentGarbageChangesNothing(t *testing.T) {
