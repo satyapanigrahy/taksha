@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -46,29 +45,9 @@ func planFromPrompt(a asker, root, prompt string) (promptPlan, error) {
 			return promptPlan{stop: true}, nil
 		}
 	}
-	run := footprint.Run{Prompt: prompt, Footprint: fp}
 	pp := promptPlan{prompt: prompt}
-	for _, i := range fp.AWSItems() {
-		it := &run.Items[i]
-		if err := decide(a, it); err != nil {
-			return promptPlan{}, err
-		}
-		_ = audit.Write(root, audit.Entry{Step: "footprint", Summary: fmt.Sprintf("%s %s: %s", it.Kind, it.Name, it.Status),
-			Approved: true, Ref: it.Kind + "/" + it.Name, By: audit.User() + " (terminal)"})
-	}
 	if len(fp.Needs) > 0 {
 		pp.extraPlan = append(pp.extraPlan, "Your cloud team must grant: "+strings.Join(fp.Needs, "; "))
-	}
-	if len(run.Waiting()) > 0 {
-		if err := footprint.Save(root, run); err != nil {
-			return promptPlan{}, err
-		}
-		printChecklist(out, run)
-		pp.stop = true
-		return pp, nil
-	}
-	if len(run.AWSItems()) > 0 {
-		_ = footprint.Save(root, run)
 	}
 	switch fp.Intent {
 	case "new":
@@ -127,31 +106,13 @@ func describe(it footprint.Item) string {
 	return s
 }
 
-// decide asks for the name or ARN of one existing AWS resource. tak never
-// creates cloud resources, so there is no other choice. Answers are not saved
-// as guided answers: they go into the run record.
-func decide(a asker, it *footprint.Item) error {
-	for t := 1; t <= 5; t++ {
-		ref, err := a.confirm("Name or ARN of the existing "+strings.TrimSpace(it.Kind+" "+it.Name), "")
-		if err != nil {
-			return err
-		}
-		if ref != "" {
-			it.Existing, it.Status = ref, footprint.Existing
-			return nil
-		}
-		fmt.Fprintln(a.out, "A name or ARN is needed. If it does not exist yet, ask your cloud team to create it first.")
-	}
-	return errors.New("no name or ARN given")
-}
-
+// printChecklist lists what a run saved by an older tak still waits for.
 func printChecklist(out io.Writer, run footprint.Run) {
-	fmt.Fprintln(out, "\nCreate these on AWS yourself:")
+	fmt.Fprintln(out, "\nStill waiting on AWS (from an older tak):")
 	for n, i := range run.Waiting() {
 		fmt.Fprintf(out, "  %d. %s\n", n+1, run.Items[i].Guide())
 	}
-	fmt.Fprintln(out, "Use your own AWS sign-in. tak never sees your credentials.")
-	fmt.Fprintln(out, "This run is saved in .taksha/run.json. When they exist, run `tak` here again: it asks you to confirm each one, then carries on with your request.")
+	fmt.Fprintln(out, "When they exist, run `tak` here again.")
 }
 
 // resumeRun picks up a saved prompt run. It asks whether each waiting item now

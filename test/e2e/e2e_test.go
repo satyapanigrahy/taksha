@@ -1785,36 +1785,31 @@ const planJSON = `Sure: {"intent":"new","unsure":false,"note":"a new orders serv
 	`{"group":"repo","kind":"files","name":"orders-api","detail":"Spring Boot service"}],` +
 	`"needs":["read access to the database secret","network access from the service to the database"]}`
 
-func TestStartPromptConnectsToExistingOnlyNeverCreates(t *testing.T) {
+func TestStartPromptShowsConnectOnlySummary(t *testing.T) {
 	e := newEnv(t)
 	plan := []string{"FAKE_AGENT_PLAN=" + planJSON}
-	// description; then the name or ARN of each existing resource; then the usual questions
-	r := e.runIn("", plan, "Build an orders API with a postgres db and a queue\norders-db\narn:aws:sqs:ap-south-1:1:orders\n\n\n\n\n\n\n\n", "start")
+	r := e.runIn("", plan, "Build an orders API with a postgres db and a queue\n\n\n\n\n\n\n\n\n", "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "tak only connects things that already exist. It never creates cloud resources.",
 		"Connects to (on AWS): postgres orders-db, sqs orders-events",
 		"Your cloud team must grant: read access to the database secret; network access from the service to the database",
-		"Name or ARN of the existing postgres orders-db", "Command: tak new orders-api")
-}
-
-func TestStartPromptOffersNoCreateOption(t *testing.T) {
-	e := newEnv(t)
-	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"aws","kind":"ecs-service","name":"orders"}]}`}
-	r := e.runIn("", plan, "Run an orders API on ECS\norders-svc\n\n\n\n\n\n\n\n", "start")
-	wantCode(t, r, 3)
-	for _, bad := range []string{"Let tak create it", "I will create it myself", "Create these on AWS yourself"} {
+		"Command: tak new orders-api")
+	for _, bad := range []string{"Let tak create it", "I will create it myself", "Create these on AWS yourself", "Name or ARN"} {
 		if strings.Contains(r.out, bad) {
 			t.Fatalf("tak must never offer to create cloud resources (%q):\n%s", bad, r.out)
 		}
 	}
-	wantOut(t, r, "Name or ARN of the existing ecs-service orders")
 }
 
-func TestStartPromptUnknownKindIsAskedAsExisting(t *testing.T) {
+func TestStartDetailsNotReadyStopsWithNothingChanged(t *testing.T) {
 	e := newEnv(t)
-	plan := []string{`FAKE_AGENT_PLAN={"intent":"new","items":[{"group":"weird","kind":"kinesis","name":"s"}]}`}
-	r := e.runIn("", plan, "Stream events\n\n", "start")
-	wantOut(t, r, "Connects to (on AWS): kinesis s", "Name or ARN of the existing kinesis s", "ask your cloud team to create it first")
+	dir := e.pushableRepo("svc")
+	r := e.takIn("", "2\n"+dir+"\n1\n\n\ncreate a database connection to postgres\n\n\nn\n", "start")
+	wantCode(t, r, 1)
+	wantOut(t, r, "Do you have these?", "Nothing was changed. Ask your cloud team for these")
+	if strings.Contains(r.out, "[RDS PostgreSQL] What is the resource called?") {
+		t.Fatalf("must not ask the questions when the person does not have the details:\n%s", r.out)
+	}
 }
 
 func TestStartPromptAgentGarbageChangesNothing(t *testing.T) {
@@ -1878,11 +1873,12 @@ func TestStartAsksCatalogQuestionsBeforeTheAgent(t *testing.T) {
 	// base, ticket, requirements, then: cloud, confirm, the 12 RDS PostgreSQL
 	// questions (endpoint, database, user set), sign-in; agent; branch; go ahead
 	in := "2\n" + dir + "\n1\n\n\ncreate a database connection to postgres\n" +
-		"\n\n" + "\n\n\n\n\n\n\n\n" + "db.example.internal\nemp\napp\n\n\n" + "\n\ny\n"
+		"\n\n\n" + "\n\n\n\n\n\n\n\n" + "db.example.internal\nemp\napp\n\n\n" + "\n\ny\n"
 	r := e.takIn("", in, "start")
 	wantCode(t, r, 3)
 	wantOut(t, r, "Which cloud is it on?", "connecting the service to RDS PostgreSQL on aws",
-		"[RDS PostgreSQL] What is the resource called?",
+		"To connect to RDS PostgreSQL on aws I need: resource name, region, endpoint (host), database name, database user, name of the secret that holds the password.",
+		"Do you have these?", "[RDS PostgreSQL] What is the resource called?",
 		"Integration: RDS PostgreSQL on aws", "endpoint: db.example.internal; db_name: emp; db_user: app",
 		"Spring dependencies: org.springframework.boot:spring-boot-starter-data-jpa",
 		"never write real passwords", "== Gate: branch ==")
@@ -1956,4 +1952,34 @@ func TestAgentLoopAsksCloudAndChangesNothing(t *testing.T) {
 	if !strings.Contains(string(log), `"kind":"done"`) {
 		t.Errorf("audit log missing done entry: %s", log)
 	}
+}
+
+func TestCheckRunsTheConnectionCheckOnlyAfterApproval(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	e.git("svc", "init", "-q", "-b", "main")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "Makefile"), []byte("test:\n\t@echo db_check=[$$TAKSHA_DB_CHECK]\n"), 0o644))
+	r := e.tak("svc", "check")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: check ==", "reads one row", "tak never sees them")
+	if strings.Contains(r.out, "db_check=") {
+		t.Fatalf("nothing may run before approval:\n%s", r.out)
+	}
+	r = e.tak("svc", "approve")
+	wantCode(t, r, 0)
+	wantOut(t, r, "db_check=[1]", "The connection check passed.")
+	// a plain `tak test` never switches the check on
+	r = e.tak("svc", "test")
+	wantOut(t, r, "db_check=[]")
+}
+
+func TestCheckFailureIsReported(t *testing.T) {
+	e := newEnv(t)
+	e.mkdir("svc")
+	e.git("svc", "init", "-q", "-b", "main")
+	must(t, os.WriteFile(filepath.Join(e.root, "svc", "Makefile"), []byte("test:\n\t@echo cannot reach db; exit 1\n"), 0o644))
+	e.tak("svc", "check")
+	r := e.tak("svc", "approve")
+	wantCode(t, r, 1)
+	wantOut(t, r, "the connection check failed")
 }
