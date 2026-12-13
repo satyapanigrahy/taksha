@@ -269,3 +269,28 @@ func Query(prompt string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+// Think asks the agent for a decision with no tools at all, so the answer is
+// only text. The agent loop (`tak agent`) uses it as its brain: tak, not the
+// model, runs every tool.
+func Think(prompt string) (string, error) {
+	if s := spec(); s == "" || s == "claude" {
+		return run("claude", []string{"-p", OneLine(prompt), "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit"})
+	}
+	bin, args := Command(OneLine(prompt))
+	return run(bin, args)
+}
+
+func run(bin string, args []string) (string, error) {
+	cmd := exec.Command(bin, args...)
+	cmd.Env = append(os.Environ(), "TAKSHA_AGENT_RUN=1")
+	var out, errb strings.Builder
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil {
+		if signedOut(out.String() + errb.String()) {
+			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
+		}
+		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+	}
+	return out.String(), nil
+}

@@ -37,6 +37,9 @@ Open questions for Satya (he has not answered; recommendations in brackets):
 
 If Satya says "go with your recommendations", start phase 1: remote state, the `taksha.yaml` parser, `tak add/remove/resources`, the module framework, the `data` gate.
 
+## Agentic tak
+Step 1 (read-only loop) is `tak agent`, see docs/AGENT.md. Next: write tools behind gates, then `tak mcp`.
+
 ## Next steps
 1. Tag v0.3.13 and retest on Windows.
 2. Fix T-08.

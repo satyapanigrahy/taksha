@@ -59,6 +59,7 @@ Usage:
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
   tak integrations [aws|azure|gcp]   the cloud services tak can connect a service to
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
+  tak agent "<goal>"                 AI loop that looks (read-only) and asks you; changes nothing
   tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
   tak publish [--path .] [--github <owner>] [--base main]   push this feature branch to GitHub and open a PR,
@@ -114,6 +115,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdApprove(shared, out)
 	case "reject":
 		return cmdReject(out)
+	case "agent":
+		return cmdAgent(args[1:], shared, out)
 	case "serve":
 		return cmdServe(args[1:], out)
 	case "test":
