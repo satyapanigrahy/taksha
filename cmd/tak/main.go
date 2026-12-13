@@ -59,6 +59,7 @@ Usage:
   tak test            build and test this repo (Maven, Gradle, npm, Go, Python, Rust, Make)
   tak integrations [aws|azure|gcp]   the cloud services tak can connect a service to
   tak doctor          check git, gh, build tools and cloud CLIs, and say how to fix gaps
+  tak check                          after you approve: run the app's read-only connection check against the real resource
   tak agent "<goal>"                 AI loop that looks (read-only) and asks you; changes nothing
   tak serve [--addr 127.0.0.1:7777]   local web console: waiting gates with Approve/Reject, and the decision log
   tak status
@@ -117,6 +118,8 @@ func runCLI(args []string, in io.Reader, out io.Writer) error {
 		return cmdReject(out)
 	case "agent":
 		return cmdAgent(args[1:], shared, out)
+	case "check":
+		return cmdCheck(args[1:], out)
 	case "serve":
 		return cmdServe(args[1:], out)
 	case "test":
@@ -680,6 +683,9 @@ func cmdReject(out io.Writer) error {
 
 // runTests builds and tests the repo in the current directory. An unknown
 // build setup is reported, not treated as a failure.
+// testEnv is extra environment for the test run: set only by `tak check`.
+var testEnv []string
+
 func runTests(dir string, out io.Writer, dryRun bool) (testResult, error) {
 	p, ok := project.Detect(dir)
 	if !ok {
@@ -697,6 +703,9 @@ func runTests(dir string, out io.Writer, dryRun bool) (testResult, error) {
 	var buf bytes.Buffer
 	cmd := exec.Command(p.Test[0], p.Test[1:]...)
 	cmd.Dir = dir
+	if len(testEnv) > 0 {
+		cmd.Env = append(os.Environ(), testEnv...)
+	}
 	w := io.MultiWriter(out, &buf)
 	cmd.Stdout, cmd.Stderr = w, w
 	if err := cmd.Run(); err != nil {

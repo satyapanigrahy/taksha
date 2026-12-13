@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -46,29 +45,9 @@ func planFromPrompt(a asker, root, prompt string) (promptPlan, error) {
 			return promptPlan{stop: true}, nil
 		}
 	}
-	run := footprint.Run{Prompt: prompt, Footprint: fp}
 	pp := promptPlan{prompt: prompt}
-	for _, i := range fp.AWSItems() {
-		it := &run.Items[i]
-		if err := decide(a, it); err != nil {
-			return promptPlan{}, err
-		}
-		_ = audit.Write(root, audit.Entry{Step: "footprint", Summary: fmt.Sprintf("%s %s: %s", it.Kind, it.Name, it.Status),
-			Approved: it.Status != footprint.You, Ref: it.Kind + "/" + it.Name, By: audit.User() + " (terminal)"})
-		if it.Status == footprint.Tak {
-			pp.extraPlan = append(pp.extraPlan, fmt.Sprintf("AWS %s %s is created later by `tak deploy`, behind its apply gate", it.Kind, it.Name))
-		}
-	}
-	if len(run.Waiting()) > 0 {
-		if err := footprint.Save(root, run); err != nil {
-			return promptPlan{}, err
-		}
-		printChecklist(out, run)
-		pp.stop = true
-		return pp, nil
-	}
-	if len(run.AWSItems()) > 0 {
-		_ = footprint.Save(root, run)
+	if len(fp.Needs) > 0 {
+		pp.extraPlan = append(pp.extraPlan, "Your cloud team must grant: "+strings.Join(fp.Needs, "; "))
 	}
 	switch fp.Intent {
 	case "new":
@@ -86,25 +65,33 @@ func showFootprint(out io.Writer, fp footprint.Footprint) {
 	if fp.Note != "" {
 		fmt.Fprintf(out, " (%s)", fp.Note)
 	}
-	fmt.Fprintln(out, "\n\nThis is everything your request would create or change:")
-	for _, g := range []struct{ id, label string }{{footprint.AWS, "On AWS"}, {footprint.Repo, "In your repo"}, {footprint.GitHub, "On GitHub"}} {
-		n := 0
-		for _, it := range fp.Items {
-			if it.Group != g.id {
-				continue
-			}
-			if n == 0 {
-				fmt.Fprintf(out, "  %s:\n", g.label)
-			}
-			n++
-			fmt.Fprintf(out, "    - %s\n", describe(it))
-		}
-		if n == 0 && g.id == footprint.AWS {
-			fmt.Fprintln(out, "  On AWS: nothing")
+	fmt.Fprintln(out)
+	var aws, repo, gh []string
+	for _, it := range fp.Items {
+		switch it.Group {
+		case footprint.Repo:
+			repo = append(repo, strings.TrimSpace(it.Kind+" "+it.Name))
+		case footprint.GitHub:
+			gh = append(gh, strings.TrimSpace(it.Kind+" "+it.Name))
+		default:
+			aws = append(aws, strings.TrimSpace(it.Kind+" "+it.Name))
 		}
 	}
+	fmt.Fprintln(out, "tak only connects things that already exist. It never creates cloud resources.")
+	if len(aws) > 0 {
+		fmt.Fprintln(out, "Connects to (on AWS): "+strings.Join(aws, ", "))
+	}
+	if len(repo) > 0 {
+		fmt.Fprintln(out, "Changes in your repo: "+strings.Join(repo, ", "))
+	}
+	if len(gh) > 0 {
+		fmt.Fprintln(out, "On GitHub: "+strings.Join(gh, ", "))
+	}
+	if len(fp.Needs) > 0 {
+		fmt.Fprintln(out, "Your cloud team must grant: "+strings.Join(fp.Needs, "; "))
+	}
 	if fp.Unsure {
-		fmt.Fprintln(out, "  (Your request is vague, so this list may be incomplete.)")
+		fmt.Fprintln(out, "(Your request is vague, so this may be incomplete.)")
 	}
 }
 
@@ -119,61 +106,13 @@ func describe(it footprint.Item) string {
 	return s
 }
 
-// decide asks what to do with one AWS item. Answers are not saved as guided
-// answers: they go into the run record.
-func decide(a asker, it *footprint.Item) error {
-	canTak := footprint.TakCanCreate(it.Kind)
-	fmt.Fprintf(a.out, "\nAWS %s\n", describe(*it))
-	fmt.Fprintln(a.out, "  1) Use one that already exists")
-	if canTak {
-		fmt.Fprintln(a.out, "  2) Let tak create it (behind the apply gate; nothing is created until you approve)")
-	} else {
-		fmt.Fprintln(a.out, "  2) Let tak create it (not built yet for this kind: tak will guide you instead)")
-	}
-	fmt.Fprintln(a.out, "  3) I will create it myself (tak prints exactly what is needed, then waits)")
-	for try := 1; try <= 5; try++ {
-		v, err := a.confirm("Choose 1, 2 or 3", "")
-		if err != nil {
-			return err
-		}
-		switch v {
-		case "1":
-			for t := 1; t <= 5; t++ {
-				ref, err := a.confirm("Name or ARN of the existing "+it.Kind, "")
-				if err != nil {
-					return err
-				}
-				if ref != "" {
-					it.Existing, it.Status = ref, footprint.Existing
-					return nil
-				}
-				fmt.Fprintln(a.out, "A name or ARN is needed. Type 3 at the last question if you want to create it instead.")
-			}
-			return errors.New("no name or ARN given")
-		case "2":
-			if canTak {
-				it.Status = footprint.Tak
-			} else {
-				fmt.Fprintf(a.out, "tak cannot create %s yet, so you create it; tak waits and then continues.\n", it.Kind)
-				it.Status = footprint.You
-			}
-			return nil
-		case "3":
-			it.Status = footprint.You
-			return nil
-		}
-		fmt.Fprintf(a.out, "%q is not a choice. Type 1, 2 or 3.\n", v)
-	}
-	return errors.New("too many wrong answers")
-}
-
+// printChecklist lists what a run saved by an older tak still waits for.
 func printChecklist(out io.Writer, run footprint.Run) {
-	fmt.Fprintln(out, "\nCreate these on AWS yourself:")
+	fmt.Fprintln(out, "\nStill waiting on AWS (from an older tak):")
 	for n, i := range run.Waiting() {
 		fmt.Fprintf(out, "  %d. %s\n", n+1, run.Items[i].Guide())
 	}
-	fmt.Fprintln(out, "Use your own AWS sign-in. tak never sees your credentials.")
-	fmt.Fprintln(out, "This run is saved in .taksha/run.json. When they exist, run `tak` here again: it asks you to confirm each one, then carries on with your request.")
+	fmt.Fprintln(out, "When they exist, run `tak` here again.")
 }
 
 // resumeRun picks up a saved prompt run. It asks whether each waiting item now

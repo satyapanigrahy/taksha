@@ -15,6 +15,9 @@ import (
 // catalog does not have. Nothing has been created at that point.
 var errUnsupported = errors.New("stopped: that integration is not supported yet")
 
+// errNeedDetails ends the run when the person does not have the details yet.
+var errNeedDetails = errors.New("stopped: get the details first, then run tak again")
+
 // clarify finds the cloud integrations a prompt asks for in the catalog
 // (internal/catalog), asks that integration's questions, and adds the answers
 // and the catalog's Spring guidance to the prompt for the coding agent. It
@@ -87,7 +90,7 @@ func clarify(a asker, desc string) (string, error) {
 		}
 		out += ". " + part
 	}
-	out += ". First read the service's existing code and config (application.yaml or properties, build file, existing clients) and follow its conventions. Put anything not given above in configuration as an environment variable or placeholder, and never write real passwords or keys into files."
+	out += ". First read the service's existing code and config (application.yaml or properties, build file, existing clients) and follow its conventions. Put anything not given above in configuration as an environment variable or placeholder, and never write real passwords or keys into files. Also add a connection check test: it is skipped unless the environment variable TAKSHA_DB_CHECK=1 is set, and when set it connects using the app's normal configuration and reads one row (for example SELECT 1, then one row from a table), and it must never write, create or delete anything."
 	return out, nil
 }
 
@@ -109,7 +112,16 @@ func pickCloud(a asker, cat *catalog.Catalog, d catalog.Detection) (string, erro
 
 // askIntegration asks one integration's questions and returns the prompt text.
 func askIntegration(a asker, cat *catalog.Catalog, in catalog.Integration) (string, error) {
-	fmt.Fprintf(a.out, "\n%s on %s: %s\nA few questions so the agent does not have to guess (Enter skips one, ? says where to find the answer).\n", in.Name, in.Cloud, in.Plain)
+	fmt.Fprintf(a.out, "\nTo connect to %s on %s I need: %s.\n", in.Name, in.Cloud, strings.Join(neededDetails(cat, in), ", "))
+	have, err := a.yesNo("Do you have these? (y = I'll ask one by one, n = stop and get them first)", "y")
+	if err != nil {
+		return "", err
+	}
+	if !have {
+		fmt.Fprintln(a.out, "Nothing was changed. Ask your cloud team for these, then run `tak` again.")
+		return "", errNeedDetails
+	}
+	fmt.Fprintln(a.out, "One by one (Enter skips one, ? says where to find the answer).")
 	answers := map[string]string{}
 	var facts []string
 	for _, q := range cat.QuestionsFor(in) {
@@ -191,6 +203,34 @@ func askIntegration(a asker, cat *catalog.Catalog, in catalog.Integration) (stri
 		b.WriteString(". Note: " + in.Note)
 	}
 	return b.String(), nil
+}
+
+// short names for the details a person has to look up.
+var detailNames = map[string]string{
+	"name": "resource name", "region": "region", "endpoint": "endpoint (host)", "port": "port",
+	"db_name": "database name", "db_user": "database user", "secret_ref": "name of the secret that holds the password",
+	"topic_name": "queue or topic name", "group": "consumer group", "container": "bucket or container name",
+	"issuer": "token issuer URL", "audience": "audience", "project": "project or account", "partition_key": "key field",
+}
+
+// neededDetails lists the facts this integration asks for that have no
+// default: the ones the person must have to hand.
+func neededDetails(cat *catalog.Catalog, in catalog.Integration) []string {
+	var out []string
+	for _, q := range cat.QuestionsFor(in) {
+		if len(q.When) > 0 || q.Default != nil || (q.Type != "text" && q.Type != "number") {
+			continue
+		}
+		if q.ID == "prefix" {
+			continue
+		}
+		n := detailNames[q.ID]
+		if n == "" {
+			n = strings.ToLower(strings.TrimSuffix(q.Ask, "?"))
+		}
+		out = append(out, n)
+	}
+	return out
 }
 
 // askCatalogQuestion asks one catalog question by its type. "?" prints help.

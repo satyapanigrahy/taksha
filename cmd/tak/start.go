@@ -105,7 +105,7 @@ func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
 		} else {
 			if _, saved := a.mem.saved["Choose 1 or 2, or describe what you want"]; !(saved && a.mem.reuse) {
 				fmt.Fprintln(out, "Taksha: what are we working on?")
-				fmt.Fprintln(out, "  Describe it in your own words, and tak lists everything it would create before anything runs.")
+				fmt.Fprintln(out, "  Describe it in your own words. tak connects existing services to existing resources; it never creates cloud resources.")
 				fmt.Fprintln(out, "  Or type 1 (a new service) or 2 (an existing service).")
 			}
 			answer, err = a.askValid("Choose 1 or 2, or describe what you want", "", func(v string) error {
@@ -187,7 +187,12 @@ func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
 		// The change is coded and tested: go on to the PR from inside the clone.
 		if err = os.Chdir(then[0]); err == nil {
 			fmt.Fprintln(out)
-			err = runCLI(then[1:], in, out)
+			if strings.Contains(strings.Join(then, " "), "Integration: ") {
+				err = connectionCheck(in, out)
+			}
+			if err == nil {
+				err = runCLI(then[1:], in, out)
+			}
 		}
 	}
 	if err == nil || errors.Is(err, gate.ErrDeclined) || errors.Is(err, gate.ErrPending) {
@@ -525,6 +530,9 @@ func askExisting(a asker) ([]string, []string, []string, error) {
 	plan = append(plan,
 		fmt.Sprintf("Ask you, then let %s make your change and commit it on %s", agent.Name(), branch),
 		"Build and run the tests locally, with coverage")
+	if strings.Contains(desc, "Integration: ") {
+		plan = append(plan, "Then, only if you approve, try the connection to the real resource (read only: connect and read one row)")
+	}
 	if !remote {
 		plan = append(plan, "Nothing is pushed: this folder is not on GitHub yet, so tak shows how to publish it")
 		return args, plan, nil, nil
@@ -977,4 +985,20 @@ func askBase(a asker, path, def string, branches []string) (base, newBranch stri
 			return from, name, nil
 		}
 	}
+}
+
+// connectionCheck offers the read-only connection check after the coding is
+// done and before the PR. At a terminal the gate asks inline; declining skips
+// it. Anywhere else the check is left for the person to run on purpose.
+func connectionCheck(in *bufio.Reader, out io.Writer) error {
+	if terminalPrompt == nil {
+		fmt.Fprintln(out, "Next, when your credentials are set: `tak check` tries the connection (read only, after your approval).")
+		return nil
+	}
+	err := runCLI([]string{"check"}, in, out)
+	if errors.Is(err, gate.ErrDeclined) {
+		fmt.Fprintln(out, "Skipped the connection check. Run `tak check` any time.")
+		return nil
+	}
+	return err
 }
