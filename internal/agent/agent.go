@@ -179,6 +179,7 @@ func Instructions(prompt, kind, branch, testCmd string, newService bool) string 
 // Run runs the agent in dir with the full instructions, streaming its output.
 func Run(dir, instructions string, out io.Writer) error {
 	bin, args := Command(OneLine(instructions))
+	args, stdin := viaStdin(bin, args, OneLine(instructions))
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = dir
 	// Marks the agent's shell, so a tak it runs never asks gates at a terminal.
@@ -186,12 +187,12 @@ func Run(dir, instructions string, out io.Writer) error {
 	tail := &tailBuffer{max: 4096}
 	w := io.MultiWriter(out, tail)
 	cmd.Stdout, cmd.Stderr = w, w
-	cmd.Stdin = nil
+	cmd.Stdin = stdin
 	if err := cmd.Run(); err != nil {
 		if signedOut(tail.String()) {
 			return fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in (in Claude Code, type /login), then run the same tak command again; nothing was committed", bin, bin)
 		}
-		return fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+		return fmt.Errorf("the coding agent (%s) failed: %w%s", bin, err, detail(tail.String()))
 	}
 	return nil
 }
@@ -257,17 +258,7 @@ func Query(prompt string) (string, error) {
 	} else {
 		bin, args = Command(OneLine(prompt))
 	}
-	cmd := exec.Command(bin, args...)
-	cmd.Env = append(os.Environ(), "TAKSHA_AGENT_RUN=1")
-	var out, errb strings.Builder
-	cmd.Stdout, cmd.Stderr = &out, &errb
-	if err := cmd.Run(); err != nil {
-		if signedOut(out.String() + errb.String()) {
-			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
-		}
-		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
-	}
-	return out.String(), nil
+	return run(bin, args, OneLine(prompt))
 }
 
 // Think asks the agent for a decision with no tools at all, so the answer is
@@ -275,14 +266,16 @@ func Query(prompt string) (string, error) {
 // model, runs every tool.
 func Think(prompt string) (string, error) {
 	if s := spec(); s == "" || s == "claude" {
-		return run("claude", []string{"-p", OneLine(prompt), "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit"})
+		return run("claude", []string{"-p", OneLine(prompt), "--disallowedTools", "Bash,Edit,Write,Read,Glob,Grep,WebFetch,WebSearch,NotebookEdit"}, OneLine(prompt))
 	}
 	bin, args := Command(OneLine(prompt))
-	return run(bin, args)
+	return run(bin, args, OneLine(prompt))
 }
 
-func run(bin string, args []string) (string, error) {
+func run(bin string, args []string, prompt string) (string, error) {
+	args, stdin := viaStdin(bin, args, prompt)
 	cmd := exec.Command(bin, args...)
+	cmd.Stdin = stdin
 	cmd.Env = append(os.Environ(), "TAKSHA_AGENT_RUN=1")
 	var out, errb strings.Builder
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -290,7 +283,35 @@ func run(bin string, args []string) (string, error) {
 		if signedOut(out.String() + errb.String()) {
 			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
 		}
-		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+		return "", fmt.Errorf("the coding agent (%s) failed: %w%s", bin, err, detail(out.String()+errb.String()))
 	}
 	return out.String(), nil
+}
+
+// detail is the end of an agent's output, to show why it failed.
+func detail(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return " (it printed nothing)"
+	}
+	if len(s) > 400 {
+		s = "..." + s[len(s)-400:]
+	}
+	return "\nIt said: " + s
+}
+
+// viaStdin moves the prompt of a `claude -p <prompt>` call from the command
+// line to standard input. On Windows, claude may start through a .cmd file,
+// and cmd.exe mangles quotes, | and & inside an argument, so a prompt with
+// JSON in it failed with "exit status 255". Standard input has no quoting.
+func viaStdin(bin string, args []string, prompt string) ([]string, io.Reader) {
+	if bin != "claude" {
+		return args, nil
+	}
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-p" && args[i+1] == prompt {
+			return append(append([]string{}, args[:i+1]...), args[i+2:]...), strings.NewReader(prompt)
+		}
+	}
+	return args, nil
 }
