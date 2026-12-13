@@ -132,3 +132,14 @@ func TestRunPassesTheWholeRequestOnOneLine(t *testing.T) {
 		t.Fatalf("agent got %q", got)
 	}
 }
+
+func TestViaStdinMovesClaudePromptOffTheCommandLine(t *testing.T) {
+	args := []string{"-p", `say {"a":"b|c"}`, "--allowedTools", "Read"}
+	got, in := viaStdin("claude", args, `say {"a":"b|c"}`)
+	if in == nil || strings.Join(got, " ") != "-p --allowedTools Read" {
+		t.Fatalf("got %v, stdin %v", got, in)
+	}
+	if got, in := viaStdin("gemini", args, "x"); in != nil || len(got) != len(args) {
+		t.Fatal("other agents keep the prompt in argv")
+	}
+}
