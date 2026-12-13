@@ -191,7 +191,7 @@ func Run(dir, instructions string, out io.Writer) error {
 		if signedOut(tail.String()) {
 			return fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in (in Claude Code, type /login), then run the same tak command again; nothing was committed", bin, bin)
 		}
-		return fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+		return fmt.Errorf("the coding agent (%s) failed: %w%s", bin, err, detail(tail.String()))
 	}
 	return nil
 }
@@ -265,7 +265,7 @@ func Query(prompt string) (string, error) {
 		if signedOut(out.String() + errb.String()) {
 			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
 		}
-		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+		return "", fmt.Errorf("the coding agent (%s) failed: %w%s", bin, err, detail(out.String()+errb.String()))
 	}
 	return out.String(), nil
 }
@@ -290,7 +290,19 @@ func run(bin string, args []string) (string, error) {
 		if signedOut(out.String() + errb.String()) {
 			return "", fmt.Errorf("the coding agent (%s) is not signed in. Run `%s` once in a terminal and sign in", bin, bin)
 		}
-		return "", fmt.Errorf("the coding agent (%s) failed: %w", bin, err)
+		return "", fmt.Errorf("the coding agent (%s) failed: %w%s", bin, err, detail(out.String()+errb.String()))
 	}
 	return out.String(), nil
+}
+
+// detail is the end of an agent's output, to show why it failed.
+func detail(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return " (it printed nothing)"
+	}
+	if len(s) > 400 {
+		s = "..." + s[len(s)-400:]
+	}
+	return "\nIt said: " + s
 }
