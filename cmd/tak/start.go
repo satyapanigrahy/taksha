@@ -52,12 +52,12 @@ func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
 		if len(last.Args) > 0 {
 			fmt.Fprintf(out, "Last time (%s) this did not finish:\n  tak %s\n", when, quoteArgs(last.Args))
 		} else {
-			fmt.Fprintf(out, "Last time (%s) you stopped part-way. Your answers so far:\n", when)
+			fmt.Fprintf(out, "Last time (%s) you stopped part-way:\n", when)
 		}
 		for _, q := range last.Order {
 			fmt.Fprintf(out, "  %s: %s\n", q, short(last.Answers[q]))
 		}
-		pick, err := a.choose("Continue where you left off? (y = continue, e = change answers, n = start over)", "y", "y", "yes", "e", "n", "no")
+		pick, err := a.choose("Continue where you left off? [Enter = yes, e = edit, n = start over]", "y", "y", "yes", "e", "n", "no")
 		if err != nil {
 			return err
 		}
