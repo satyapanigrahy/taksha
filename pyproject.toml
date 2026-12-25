@@ -17,4 +17,4 @@ tak = "tak.cli:main"
 packages = ["tak"]
 
 [tool.setuptools.package-data]
-tak = ["data/*.json", "templates/**/*", "workflows/*.tmpl", "terraform/*/*"]
+tak = ["data/*.json", "data/*.css", "templates/**/*", "workflows/*.tmpl", "terraform/*/*"]
