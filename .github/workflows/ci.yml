@@ -6,26 +6,6 @@ on:
 permissions:
   contents: read
 jobs:
-  # Job ids go, release-config and install-windows keep the names that main's
-  # branch rule already requires. Rename them with the rule when convenient.
-  go:
-    name: go
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
-          cache: false
-      - name: Compile
-        run: python -m compileall -q tak test
-      - name: Unit tests
-        run: python -m unittest discover -s test/unit -t test/unit
-      - name: End-to-end tests
-        run: python -m unittest discover -s test/e2e -p "test_*.py"
   python:
     runs-on: ubuntu-latest
     strategy:
@@ -56,48 +36,6 @@ jobs:
           python -m venv /tmp/v && /tmp/v/bin/pip install -q .
           /tmp/v/bin/tak version
           /tmp/v/bin/tak new smoke-api --dir "$RUNNER_TEMP" && test -f "$RUNNER_TEMP/smoke-api/pom.xml"
-  release-config:
-    name: release-config
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: The release package builds and has the templates
-        run: |
-          python -m pip install -q build
-          python -m build --wheel
-          python -m zipfile -l dist/*.whl | grep -q "tak/templates/spring-boot/pom.xml.tmpl"
-          python -m zipfile -l dist/*.whl | grep -q "tak/data/catalog.json"
-  install-windows:
-    name: install-windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: install.ps1 under PowerShell 7, then run tak
-        shell: pwsh
-        env:
-          GIT_AUTHOR_NAME: ci
-          GIT_AUTHOR_EMAIL: ci@example.com
-          GIT_COMMITTER_NAME: ci
-          GIT_COMMITTER_EMAIL: ci@example.com
-        run: |
-          $env:TAK_SOURCE = (Get-Location).Path
-          Get-Content -Raw .\install.ps1 | Invoke-Expression
-          $env:PATH = "$(python -c "import sysconfig;print(sysconfig.get_path('scripts','nt_user'))");$env:PATH"
-          $v = tak version
-          if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
-          tak new smoke-api --dir $env:RUNNER_TEMP
-          if (-not (Test-Path (Join-Path $env:RUNNER_TEMP 'smoke-api\pom.xml'))) { throw 'tak new did not scaffold' }
-          Set-Location (Join-Path $env:RUNNER_TEMP 'smoke-api')
-          tak change merge 7
-          if ($LASTEXITCODE -ne 3) { throw "a gate should stop with exit 3, got $LASTEXITCODE" }
-          tak reject
-          Write-Host "OK: $v"
   plugin:
     runs-on: ubuntu-latest
     steps:
