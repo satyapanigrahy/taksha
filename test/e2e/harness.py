@@ -156,3 +156,22 @@ class E2E(unittest.TestCase):
     def not_out(self, r, *parts):
         for p in parts:
             self.assertNotIn(p, r.out, f"output has {p!r}:\n{r.out}")
+
+
+GO_SERVICE = {
+    "go.mod": "module example.com/calc\n\ngo 1.22\n",
+    "calc.go": "package calc\n\nfunc Add(a, b int) int { return a + b }\n",
+    "calc_test.go": 'package calc\n\nimport "testing"\n\nfunc TestAdd(t *testing.T) {\n\tif Add(2, 2) != 4 {\n\t\tt.Fatal("2+2")\n\t}\n}\n',
+}
+
+needs_go = unittest.skipUnless(shutil.which("go"), "go toolchain not installed")
+
+
+def agent_runs(self) -> int:
+    try:
+        return Path(self.root, "agent.log").read_text().count("Rules:")
+    except OSError:
+        return 0
+
+
+E2E.agent_runs = agent_runs
