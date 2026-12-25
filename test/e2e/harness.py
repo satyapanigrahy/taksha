@@ -175,3 +175,16 @@ def agent_runs(self) -> int:
 
 
 E2E.agent_runs = agent_runs
+
+
+def local_repo(self, dir_, branch, files):
+    """A git repository with files committed on branch, and no remote."""
+    self.mkdir(dir_)
+    self.git(dir_, "init", "-q", "-b", branch)
+    for f, body in files.items():
+        self.write(os.path.join(dir_, f), body)
+    self.git(dir_, "add", ".")
+    self.git(dir_, "commit", "-q", "-m", "init")
+
+
+E2E.local_repo = local_repo
