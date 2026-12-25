@@ -17,4 +17,4 @@ tak = "tak.cli:main"
 packages = ["tak"]
 
 [tool.setuptools.package-data]
-tak = ["data/*.json"]
+tak = ["data/*.json", "templates/**/*"]
