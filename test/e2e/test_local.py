@@ -68,7 +68,7 @@ class Local(E2E):
         r = self.tak_in_terminal("", f"2\n{d}\n2\ny\n\ny\ny\n", "start")
         self.want_out(r, "What do you want to do with svc?", "Push my branch (feature/scaffold-svc) to GitHub",
                       f"Command: tak publish --path {d}", "ok  on feature branch feature/scaffold-svc", "ok  nothing uncommitted",
-                      "not signed in to GitHub", "tak never sees your password", "ok  signed in to GitHub as signed-in-user",
+                      "not signed in to GitHub", "tak never sees your password", "ok  signed in to GitHub as signed-in-user", "Publish under which account?",
                       "github.com/signed-in-user/svc is free", "== Gate: repo ==", "== Gate: pr ==")
         calls = self.gh_calls()
         for want in ("auth login", "repo create signed-in-user/svc --private",

@@ -1191,7 +1191,11 @@ def _publish(T, full, fs, d):
         base = base or "main"
         if out("git", "rev-parse", "--verify", "--quiet", "refs/heads/" + base) is None and not fs.dry_run:
             raise Fail(f"there is no local {base} branch to use as the PR base. Give the base with --base <branch>")
-        owner = owner or login
+        if not owner:
+            owner = login
+            if person_at_terminal() and State.terminal_prompt is not None:
+                from .start import Asker, check_owner
+                owner = Asker(T).ask_valid(f"Publish under which account? (Enter for {login}, or type an organization)", login, check_owner)
         repo = f"{owner}/{os.path.basename(d)}"
         if subprocess.run(["gh", "api", "repos/" + repo, "--silent"], capture_output=True).returncode == 0 and not fs.dry_run:
             raise Fail(f"github.com/{repo} already exists. If it is this project, connect it with "

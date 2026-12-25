@@ -5,6 +5,7 @@ from . import gate
 from .commands import Fail, run_cli
 from .env import Terminal
 from .run import CommandError
+from .start import Stop
 
 
 def main(argv=None, T=None):
@@ -15,7 +16,7 @@ def main(argv=None, T=None):
         return 3
     except gate.Declined:
         T.say("Stopped at your request. Nothing more was changed.")
-    except (Fail, CommandError, EOFError, gate.NoPending) as e:
+    except (Fail, CommandError, Stop, ValueError, EOFError, gate.NoPending) as e:
         print("tak:", e, file=sys.stderr)
         return 1
     except KeyboardInterrupt:
