@@ -37,7 +37,7 @@ class ConsoleTests(unittest.TestCase):
             g.ask(gate.Request("merge", "Squash-merge PR 7", "7", ["gh pr merge 7"]))
         except gate.Pending:
             pass
-        return g.load()["id"]
+        return gate.load(self.d.name)["id"]
 
     def test_needs_secret_link_cookie_and_right_host(self):
         self.assertEqual(self.req("GET", "/", cookie=False)[0], 403)

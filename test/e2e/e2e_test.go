@@ -31,6 +31,12 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	if ext := os.Getenv("TAK_BIN"); ext != "" {
+		takBin = ext
+		code := m.Run()
+		os.RemoveAll(dir)
+		os.Exit(code)
+	}
 	takBin = filepath.Join(dir, "tak")
 	if runtime.GOOS == "windows" {
 		takBin += ".exe"

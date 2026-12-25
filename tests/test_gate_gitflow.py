@@ -28,18 +28,17 @@ class GateTests(unittest.TestCase):
             g = gate.Gate(d, out=lambda s: None)
             with self.assertRaises(gate.Pending):
                 g.ask(self.req())
-            g2 = gate.Gate(d, out=lambda s: None)
-            g2.approve()
+            g2 = gate.Gate(d, out=lambda s: None).with_approval(gate.approve(d))
             g2.ask(self.req())  # approved once
             with self.assertRaises(gate.NoPending):
-                g2.load()
+                gate.load(d)
 
     def test_approval_covers_only_its_ref(self):
         with tempfile.TemporaryDirectory() as d:
             g = gate.Gate(d, out=lambda s: None)
             with self.assertRaises(gate.Pending):
                 g.ask(self.req("a"))
-            g.approve()
+            g = g.with_approval(gate.approve(d))
             with self.assertRaises(gate.Pending):
                 g.ask(self.req("b"))
 
@@ -54,9 +53,9 @@ class GateTests(unittest.TestCase):
             g = gate.Gate(d, out=lambda s: None)
             with self.assertRaises(gate.Pending):
                 g.ask(self.req())
-            g.reject()
+            gate.reject(d)
             with self.assertRaises(gate.NoPending):
-                g.load()
+                gate.load(d)
 
 
 if __name__ == "__main__":
