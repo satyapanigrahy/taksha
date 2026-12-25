@@ -15,7 +15,7 @@ import (
 var branchRe = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
 
 // Protected lists branch names Taksha refuses to push to directly.
-var Protected = map[string]bool{"main": true, "master": true, "develop": true, "release": true}
+var Protected = map[string]bool{"main": true, "master": true, "develop": true, "dev": true, "development": true, "release": true}
 
 // ValidBranch reports whether name is a safe, non-protected branch name.
 func ValidBranch(name string) error {
@@ -24,6 +24,21 @@ func ValidBranch(name string) error {
 	}
 	if Protected[name] {
 		return fmt.Errorf("refusing to work directly on protected branch %q; pick a feature branch", name)
+	}
+	return nil
+}
+
+// ValidPR is the hook for a pull request: the branch must be a safe feature
+// branch, the base must be a plain branch name, and they must differ.
+func ValidPR(head, base string) error {
+	if err := ValidBranch(head); err != nil {
+		return err
+	}
+	if base == "" || !branchRe.MatchString(base) || strings.Contains(base, "..") || strings.HasPrefix(base, "-") {
+		return fmt.Errorf("invalid base branch %q", base)
+	}
+	if head == base {
+		return fmt.Errorf("a pull request needs two different branches; %q is both the source and the target", head)
 	}
 	return nil
 }
@@ -157,14 +172,39 @@ func (f *Flow) PushForPR(base string, details []string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := ValidBranch(branch); err != nil && !f.R.DryRun {
-		return "", err
+	if !f.R.DryRun {
+		if err := ValidPR(branch, base); err != nil {
+			return "", err
+		}
 	}
 	if err := f.G.Ask(gate.Request{
 		Step:    "pr",
 		Title:   "Open a pull request from " + branch + " into " + base,
 		Details: append(details, "git push -u origin "+branch, "gh pr create --base "+base, "Post Taksha's review comment on the PR"),
 		Ref:     branch + "->" + base,
+	}); err != nil {
+		return "", err
+	}
+	return branch, f.R.Run("git", "push", "-u", "origin", branch)
+}
+
+// PushOnly pushes the current feature branch without opening a PR, after the
+// push gate. A protected branch (main, dev...) is refused before the gate.
+func (f *Flow) PushOnly(details []string) (string, error) {
+	branch, err := f.R.Output("git", "rev-parse", "--abbrev-ref", "HEAD")
+	if err != nil {
+		return "", err
+	}
+	if !f.R.DryRun {
+		if err := ValidBranch(branch); err != nil {
+			return "", err
+		}
+	}
+	if err := f.G.Ask(gate.Request{
+		Step:    "push",
+		Title:   "Push branch " + branch + " to origin (no pull request)",
+		Details: append(details, "git push -u origin "+branch),
+		Ref:     "push:" + branch,
 	}); err != nil {
 		return "", err
 	}

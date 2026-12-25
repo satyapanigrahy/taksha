@@ -463,7 +463,7 @@ func postReview(r *run.Runner, out io.Writer, dir, url, branch, base string, tr 
 
 func cmdChange(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: tak change start|pr|merge ...")
+		return errors.New("usage: tak change start|pr|push|merge ...")
 	}
 	full := append([]string{"change"}, args...)
 	sub, args := args[0], args[1:]
@@ -602,6 +602,22 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		}
 		postReview(f.R, out, ".", url, branch, *base, tr)
 		return nil
+	case "push":
+		if err := run.Need("git"); err != nil {
+			return err
+		}
+		tr := testResult{Skipped: *skipTests}
+		if *skipTests {
+			fmt.Fprintln(out, "Skipping tests (--skip-tests).")
+		} else if tr, err = runTests(".", out, c.dryRun); err != nil {
+			return err
+		}
+		branch, err := f.PushOnly(tr.details())
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "Pushed %s. No pull request was opened; `tak change pr --base <branch> --title ...` opens one later.\n", branch)
+		return nil
 	case "merge":
 		if len(pos) != 1 {
 			return errors.New("usage: tak change merge <pr-number>")
@@ -617,7 +633,7 @@ func cmdChange(args []string, in io.Reader, out io.Writer) error {
 		}
 		return nil
 	default:
-		return fmt.Errorf("unknown change step %q (use start, pr or merge)", sub)
+		return fmt.Errorf("unknown change step %q (use start, pr, push or merge)", sub)
 	}
 }
 

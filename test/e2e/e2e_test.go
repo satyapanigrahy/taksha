@@ -839,7 +839,7 @@ func TestStartInTerminalAsksAtEachGate(t *testing.T) {
 	}
 	repo := e.remote("orders")
 	// existing, repo, base, prompt, ticket, branch, go ahead, then y at the branch, code and pr gates
-	input := "2\n" + repo + "\n\n\nAdd retry\n\n\ny\ny\ny\ny\n"
+	input := "2\n" + repo + "\n\n\nAdd retry\n\n\ny\ny\ny\npr\ny\n"
 	r := e.takIn("", input, "script", "-qec", takBin+" start", "/dev/null")
 	wantOut(t, r, "== Gate: branch ==", "== Gate: code ==", "Committed the agent's work", "== Gate: pr ==", "Posted Taksha's review")
 	if !strings.Contains(e.ghCalls(), "pr create --base main --head feature/add-retry --title Add retry") {
@@ -1982,4 +1982,41 @@ func TestCheckFailureIsReported(t *testing.T) {
 	r := e.tak("svc", "approve")
 	wantCode(t, r, 1)
 	wantOut(t, r, "the connection check failed")
+}
+
+func TestPushOnlyStopsAtPushGateThenPushesWithoutPR(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	wantCode(t, e.tak("", "change", "start", "--repo", repo, "--base", "main", "--branch", "feature/greeting"), 3)
+	wantCode(t, e.tak("", "approve"), 0)
+	must(t, os.WriteFile(filepath.Join(e.root, "orders", "hello.txt"), []byte("hi\n"), 0o644))
+	e.git("orders", "add", ".")
+	e.git("orders", "commit", "-q", "-m", "greeting")
+
+	r := e.tak("orders", "change", "push", "--skip-tests")
+	wantCode(t, r, 3)
+	wantOut(t, r, "== Gate: push ==", "Push branch feature/greeting")
+	if strings.Contains(e.git("remotes/orders.git", "branch"), "feature/greeting") {
+		t.Fatal("nothing may be pushed before the push gate is approved")
+	}
+	wantCode(t, e.tak("orders", "approve"), 0)
+	if !strings.Contains(e.git("remotes/orders.git", "branch"), "feature/greeting") {
+		t.Fatal("branch not pushed")
+	}
+	if strings.Contains(e.ghCalls(), "pr create") {
+		t.Fatal("push-only must not open a PR")
+	}
+}
+
+func TestPushRefusedOnMainAndDev(t *testing.T) {
+	e := newEnv(t)
+	repo := e.remote("orders")
+	e.git("", "clone", "-q", repo, "orders")
+	r := e.tak("orders", "change", "push", "--skip-tests")
+	wantCode(t, r, 1)
+	wantOut(t, r, "protected branch")
+	e.git("orders", "switch", "-q", "-c", "dev")
+	r = e.tak("orders", "change", "push", "--skip-tests")
+	wantCode(t, r, 1)
+	wantOut(t, r, "protected branch")
 }

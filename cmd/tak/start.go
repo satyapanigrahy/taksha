@@ -191,7 +191,16 @@ func cmdStart(in *bufio.Reader, out io.Writer) (err error) {
 				err = connectionCheck(in, out)
 			}
 			if err == nil {
-				err = runCLI(then[1:], in, out)
+				next := then[1:]
+				if interactive() && len(next) > 1 && next[0] == "change" && next[1] == "pr" {
+					var c string
+					if c, err = a.pick("Open a pull request, or just push the branch? (pr/push)", "pr", "pr", "push"); err == nil && c == "push" {
+						next = []string{"change", "push"}
+					}
+				}
+				if err == nil {
+					err = runCLI(next, in, out)
+				}
 			}
 		}
 	}
