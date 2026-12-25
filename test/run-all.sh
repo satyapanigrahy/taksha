@@ -33,7 +33,7 @@ suite() { # name, command...
   if [ "$r" = SKIP ]; then sed 's/^/    | /' "$log" | tail -2; fi
 }
 
-fmt_check() { local f; f="$(gofmt -l .)"; [ -z "$f" ] || { echo "not formatted: $f"; return 1; }; }
+compile_check() { python3 -m compileall -q tak test || return 1; }
 shell_check() { command -v shellcheck >/dev/null || { echo "skip: shellcheck not installed"; return 77; }; shellcheck hooks/*.sh install.sh test/*.sh test/*/*.sh; }
 plugin_check() {
   command -v jq >/dev/null || { echo "skip: jq not installed"; return 77; }
@@ -46,10 +46,9 @@ plugin_check() {
 
 echo "Taksha test run"
 echo "==============="
-suite "Format (gofmt)"                fmt_check
-suite "Static checks (go vet)"        go vet ./...
-suite "Unit tests"                    go test -count=1 ./cmd/... ./internal/...
-suite "End-to-end CLI tests"          go test -count=1 ./test/e2e/
+suite "Compile check"                 compile_check
+suite "Unit tests"                    python3 -m unittest discover -s test/unit -t test/unit
+suite "End-to-end CLI tests"          python3 -m unittest discover -s test/e2e -p "test_*.py"
 suite "Guardrail hook tests"          bash hooks/guard_test.sh
 suite "Install script tests"          bash test/install/install_test.sh
 suite "Plugin manifest checks"        plugin_check

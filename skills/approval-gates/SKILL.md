@@ -14,6 +14,7 @@ Taksha proposes; the human decides. A gated `tak` command never acts on its firs
 | branch | `tak change start` | repo (`--repo` clone) or folder (`--path`), base branch, new branch name |
 | code | `tak new --prompt`, `tak change start --prompt` | the prompt, the folder and branch; the AI agent (`--agent claude|gemini|codex|copilot` or a command line; Claude Code by default, `TAKSHA_AGENT` sets the default) may only edit files there |
 | repo | `tak new --github`, `tak publish` (folder with no remote) | owner/name, visibility, feature branch, PR into main |
+| push | `tak change push` | branch pushed to origin with no PR; main, master, dev and develop are refused before the gate |
 | pr | `tak change pr`, `tak new --github`, `tak publish` | branch into base, test result and coverage; after approval Taksha opens the PR and posts its review comment |
 | merge | `tak change merge` | PR link, diff summary, test and check results |
 | pipeline | `tak pipeline` | which workflows are added (CI, security, release) and which are skipped, and the feature branch they are committed on; nothing is pushed |

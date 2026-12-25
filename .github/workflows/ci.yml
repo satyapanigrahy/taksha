@@ -6,19 +6,36 @@ on:
 permissions:
   contents: read
 jobs:
-  go:
+  python:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.12", "3.13"]
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-go@v5
         with:
           go-version: "1.22"
           cache: false
-      - name: Format
-        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
-      - run: go vet ./...
-      - run: go test -race ./...
-      - run: go build ./cmd/tak
+      - name: Compile
+        run: python -m compileall -q tak test
+      - name: Unit tests
+        run: python -m unittest discover -s test/unit -t test/unit
+      - name: End-to-end tests
+        run: python -m unittest discover -s test/e2e -p "test_*.py"
+      - name: Package builds and installs
+        env:
+          GIT_AUTHOR_NAME: ci
+          GIT_AUTHOR_EMAIL: ci@example.com
+          GIT_COMMITTER_NAME: ci
+          GIT_COMMITTER_EMAIL: ci@example.com
+        run: |
+          python -m venv /tmp/v && /tmp/v/bin/pip install -q .
+          /tmp/v/bin/tak version
+          /tmp/v/bin/tak new smoke-api --dir "$RUNNER_TEMP" && test -f "$RUNNER_TEMP/smoke-api/pom.xml"
   plugin:
     runs-on: ubuntu-latest
     steps:
@@ -36,54 +53,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-python@v5
         with:
-          go-version: "1.22"
-          cache: false
+          python-version: "3.12"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
-          cache-dependency-path: templates/spring-boot/pom.xml.tmpl
+          cache-dependency-path: tak/templates/spring-boot/pom.xml.tmpl
       - name: Scaffold and build a sample service
         run: bash test/template/build_test.sh
-  release-config:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: goreleaser/goreleaser-action@v6
-        with:
-          version: "~> v2"
-          args: check
   install-script:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-python@v5
         with:
-          go-version: "1.22"
-          cache: false
+          python-version: "3.12"
       - run: shellcheck install.sh test/*.sh test/*/*.sh
       - run: bash test/install/install_test.sh
-
-  install-windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: install.ps1 under PowerShell 7
-        shell: pwsh
-        run: |
-          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak-pwsh'
-          Get-Content -Raw .\install.ps1 | Invoke-Expression
-          $v = & (Join-Path $env:TAK_INSTALL_DIR 'tak.exe') version
-          if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
-          Write-Host "OK: $v"
-      - name: install.ps1 under Windows PowerShell 5.1
-        shell: powershell
-        run: |
-          $env:TAK_INSTALL_DIR = Join-Path $env:RUNNER_TEMP 'tak-ps5'
-          Get-Content -Raw .\install.ps1 | Invoke-Expression
-          $v = & (Join-Path $env:TAK_INSTALL_DIR 'tak.exe') version
-          if ($v -notmatch '^tak \d+\.\d+\.\d+') { throw "unexpected version output: $v" }
-          Write-Host "OK: $v"

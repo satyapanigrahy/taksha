@@ -7,19 +7,19 @@ For a fresh session to pick up without re-reading the history. Rules are in `CLA
 - Windows retest of `employee-service` (option 2 → 2) on the latest release is still due from Satya.
 
 ## Integration catalog in the guided flow (2026-12-10)
-`clarify` (cmd/tak/clarify.go) now uses `internal/catalog`: `Detect` matches the prompt to integrations (keywords in `catalog/match.go`), tak confirms ("This looks like ... Right?"), asks that integration's questions (`?` shows where to find the answer), and adds the answers plus Spring dependencies/properties/env/permissions to the agent prompt. A technology or cloud not in the catalog (oracle, rabbitmq...) prints a message and ends before anything is created. `tak integrations [cloud]` lists them. Matching is keyword based; an LLM classifier is a later fallback.
+`clarify` (`tak/start.py`) now uses `tak/catalog.py`: `Detect` matches the prompt to integrations (keywords in `tak/data/match.json`), tak confirms ("This looks like ... Right?"), asks that integration's questions (`?` shows where to find the answer), and adds the answers plus Spring dependencies/properties/env/permissions to the agent prompt. A technology or cloud not in the catalog (oracle, rabbitmq...) prints a message and ends before anything is created. `tak integrations [cloud]` lists them. Matching is keyword based; an LLM classifier is a later fallback.
 
 ## Release steps
 1. Work on a feature branch; `bash test/run-all.sh --quick` must pass; open the PR with `gh api repos/satyapanigrahy/taksha/pulls` (GraphQL is blocked in cloud sessions). Satya merges.
-2. Satya tags: `git switch main && git pull origin main && git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow runs GoReleaser and warms the Go module mirror.
-3. Users run `tak update` (or `go install ...@vX.Y.Z`).
-4. winget is **opt-in**: the release only pushes manifests to the fork branch `taksha-<version>`. To send a version to Microsoft, run Actions → winget → Run workflow with the version. Only microsoft/winget-pkgs#492315 (0.1.2) is open; a weekly scheduled task reports on it.
+2. Satya tags: `git switch main && git pull origin main && git tag vX.Y.Z && git push origin vX.Y.Z`. The release workflow builds the Python package and attaches it to the GitHub release.
+3. Users run `tak update` (it runs `pip install --upgrade git+https://github.com/satyapanigrahy/taksha@<tag>`) or `pipx install --force git+...@vX.Y.Z`.
+4. winget and GoReleaser are gone with the Go code. Microsoft PR #492315 (0.1.2, a Go binary) is obsolete and can be closed.
 
 ## Open issues (private tester repo ritvijlabs/tak-tester, see FINDINGS.md)
 - **T-03**: the 5th wrong answer to one question ends the run. By design for scripts; consider no limit at a terminal.
 - **T-08**: `taksha-security.yml` is added to private repos, where its jobs always skip. Skip it for private repos or say so at the pipeline gate.
 - Not yet verified for real: generated workflows on real GitHub Actions; `tak deploy`/`destroy` on real AWS, Azure and GCP.
-- After each release run `go run ./cmd/taktest -tak ../taksha` in tak-tester and log anything new.
+- After each release run `python3 -m taktest --tak ../taksha` in tak-tester and log anything new.
 
 ## Prompt start (2026-12-06, PR pending)
 `tak` first asks "Choose 1 or 2, or describe what you want". A description goes to the agent read-only (`agent.Query`), which returns the footprint JSON (`internal/footprint`). **Connect-only (Satya, 2026-12-13): tak never creates cloud resources.** The agent lists only the existing resources to connect to (asked as name or ARN) plus `needs` (access the cloud team must grant, shown as one line and added to the plan). No create options. A rules classifier is planned later as an offline fallback.

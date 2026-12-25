@@ -11,7 +11,7 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.com GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.com
 
-(cd "$repo" && go run ./cmd/tak new sample-api --dir "$work" --group io.taksha) >/dev/null || { echo "FAIL: tak new"; exit 1; }
+(cd "$repo" && PYTHONPATH="$repo" python3 -m tak new sample-api --dir "$work" --group io.taksha) >/dev/null || { echo "FAIL: tak new"; exit 1; }
 cd "$work/sample-api" || exit 1
 if ! mvn -q -B verify > "$work/mvn.log" 2>&1; then
   echo "FAIL: mvn verify"; tail -40 "$work/mvn.log"; exit 1

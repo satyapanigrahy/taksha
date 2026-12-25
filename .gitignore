@@ -1,7 +1,10 @@
-/tak
 /dist/
 .taksha/
 *.test
 .DS_Store
 .idea/
 .vscode/
+__pycache__/
+*.pyc
+*.egg-info/
+build/

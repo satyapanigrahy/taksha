@@ -26,8 +26,8 @@ case "$c" in
     block "force push is not allowed." ;;
 esac
 
-if printf '%s' "$c" | grep -Eq 'git push( [^;&|]*)? (origin )?(HEAD:)?(main|master|develop)( |$|;|&|\|)'; then
-  block "direct push to a protected branch (main/master/develop). Push a feature branch and open a PR: tak change pr."
+if printf '%s' "$c" | grep -Eq 'git push( [^;&|]*)? (origin )?(HEAD:)?(main|master|develop|dev|development)( |$|;|&|\|)'; then
+  block "direct push to a protected branch (main/master/dev). Push a feature branch and open a PR: tak change pr."
 fi
 
 if printf '%s' "$c" | grep -Eq '(^|[;&| ])gh pr merge'; then
