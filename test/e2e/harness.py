@@ -188,3 +188,17 @@ def local_repo(self, dir_, branch, files):
 
 
 E2E.local_repo = local_repo
+
+
+def pushable_repo(self, name):
+    """main with an empty first commit, plus a feature branch with one commit, no remote."""
+    self.git("", "init", "-q", "-b", "main", name)
+    self.git(name, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+    self.git(name, "switch", "-q", "-c", "feature/scaffold-" + name)
+    self.write(name + "/README.md", f"# {name}\n")
+    self.git(name, "add", ".")
+    self.git(name, "commit", "-q", "-m", "Scaffold " + name)
+    return os.path.join(self.root, name)
+
+
+E2E.pushable_repo = pushable_repo
