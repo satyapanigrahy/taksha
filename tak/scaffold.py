@@ -19,9 +19,9 @@ class Options:
 
     def values(self) -> dict:
         if not _NAME.match(self.name):
-            raise ValueError(f"service name {self.name!r} must be 3-40 chars of lowercase letters, digits and hyphens")
+            raise ValueError(f"service name \"{self.name}\" must be 3-40 chars of lowercase letters, digits and hyphens")
         if not _GROUP.match(self.group):
-            raise ValueError(f"group {self.group!r} is not a valid Java package")
+            raise ValueError(f"group \"{self.group}\" is not a valid Java package")
         pkg = self.group + "." + self.name.replace("-", "")
         return {"Name": self.name, "Group": self.group, "Port": str(self.port), "Package": pkg,
                 "PackagePath": pkg.replace(".", "/"),

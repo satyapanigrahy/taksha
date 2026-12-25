@@ -50,6 +50,12 @@ class Memory:
         self.path = Path(path)
         self.saved, self.reuse, self.answers, self.order, self.run = {}, False, {}, [], None
 
+    def seed(self, prompt: str):
+        """Make the questions that ask for the prompt reuse the one the person already typed."""
+        self.saved["Your prompt"] = prompt
+        self.saved["Your requirements"] = prompt
+        self.reuse = True
+
     def load(self, last: dict, reuse: bool):
         self.saved, self.reuse = last.get("answers") or {}, reuse
 
@@ -752,7 +758,7 @@ def ask_new(a: Asker):
     args = ["new", name, "--group", group, "--port", port, "--branch", branch]
     if keep_local:
         args.append("--local")
-    plan = [f"Create {os.path.join('.', name)} with a Spring Boot 3 / Java 21 service (package {group}, port {port})",
+    plan = [f"Create {name} with a Spring Boot 3 / Java 21 service (package {group}, port {port})",
             f"Give main only an empty first commit, and commit the code on {branch}"]
     if prompt:
         args += ["--prompt", prompt, "--agent", agent_choice]
@@ -901,9 +907,6 @@ def cmd_start(T):
     state = {"waiting": False}
     try:
         return _start(T, a, mem, root, start_path, state)
-    except Stop as e:
-        T.say(str(e)) if False else None
-        raise
     finally:
         undo()
 
@@ -941,7 +944,7 @@ def _start(T, a, mem, root, start_path, state):
                     state["waiting"] = True
                     return
                 T.say("Everything it needed on AWS is in place. Carrying on with your request.")
-                mem.saved["Choose 1 or 2, or describe what you want"], mem.reuse = r.prompt, True
+                mem.seed(r.prompt)
                 from_run = r
             answer = choice = ""
             if from_run:
@@ -971,7 +974,7 @@ def _start(T, a, mem, root, start_path, state):
                 extra_plan, choice = pp["extra_plan"], pp["choice"]
                 if not choice:
                     choice = a.pick("Choose 1 or 2", "", "1", "2", "new", "existing")
-                mem.saved["Choose 1 or 2, or describe what you want"], mem.reuse = answer, mem.reuse
+                mem.seed(answer)
             try:
                 if choice in ("1", "new"):
                     args, plan = ask_new(a)

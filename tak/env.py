@@ -29,14 +29,14 @@ class Terminal:
                 return True
             if v in ("n", "no"):
                 return False
-            self.say(f"{v!r} is not y or n. Please try again.")
+            self.say(f"\"{v}\" is not y or n. Please try again.")
 
     def choose(self, q, options, default):
         while True:
             v = self.ask(f"{q} ({'/'.join(options)})", default).lower()
             if v in options:
                 return v
-            self.say(f"{v!r} is not one of the choices. Please try again.")
+            self.say(f"\"{v}\" is not one of the choices. Please try again.")
 
     def read_only(self, cmd, cwd=None):
         try:

@@ -118,6 +118,6 @@ def parse_only(s: str):
     out = set()
     for k in (x.strip() for x in s.split(",")):
         if k not in KINDS:
-            raise ValueError(f"unknown pipeline part {k!r}; use {', '.join(KINDS)}")
+            raise ValueError(f"unknown pipeline part \"{k}\"; use {', '.join(KINDS)}")
         out.add(k)
     return out

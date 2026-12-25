@@ -12,9 +12,9 @@ def _plain(name: str) -> bool:
 def valid_branch(name: str) -> None:
     """Hook: a safe, non-protected branch name, else ValueError."""
     if not _plain(name):
-        raise ValueError(f"invalid branch name {name!r}")
+        raise ValueError(f"invalid branch name \"{name}\"")
     if name in PROTECTED:
-        raise ValueError(f"refusing to work directly on protected branch {name!r}; pick a feature branch")
+        raise ValueError(f"refusing to work directly on protected branch \"{name}\"; pick a feature branch")
 
 
 def suggest_branch(ticket: str, desc: str) -> str:
@@ -26,9 +26,9 @@ def valid_pr(head: str, base: str) -> None:
     """Hook: a PR needs a valid feature branch into a different, plain base."""
     valid_branch(head)
     if not _plain(base):
-        raise ValueError(f"invalid base branch {base!r}")
+        raise ValueError(f"invalid base branch \"{base}\"")
     if head == base:
-        raise ValueError(f"a pull request needs two different branches; {head!r} is both")
+        raise ValueError(f"a pull request needs two different branches; \"{head}\" is both")
 
 
 def valid_push(branch: str) -> None:

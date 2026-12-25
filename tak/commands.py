@@ -225,7 +225,7 @@ def code_with_agent(g: Gate, r: Runner, T, d, prompt, branch, new_service=False)
         raise Fail(str(e))
     cur = r.output("git", "rev-parse", "--abbrev-ref", "HEAD")
     if cur != branch:
-        raise Fail(f"the agent left {d} on {cur!r} instead of {branch}; check it before going on")
+        raise Fail(f"the agent left {d} on \"{cur}\" instead of {branch}; check it before going on")
     r.run("git", "add", "-A")
     dirty = r.output("git", "status", "--porcelain")
     after = r.output("git", "rev-parse", "HEAD")
@@ -256,7 +256,7 @@ def cmd_new(T, args):
         if not name:
             raise Fail('could not pick a service name from the prompt; give one: tak new <name> --prompt "..."')
         T.say("Service name from your prompt: " + name)
-    dest = os.path.join(fs.dir, name)
+    dest = os.path.normpath(os.path.join(fs.dir, name))
     agent.select(fs.agent)
     if fs.prompt:
         try:
@@ -303,7 +303,7 @@ def cmd_new(T, args):
             try:
                 gitflow.valid_branch(cur)
             except ValueError as e:
-                raise Fail(f"{dest} is on {cur!r}: {e}. Move the code to a feature branch first (git switch -c feature/scaffold-{name})")
+                raise Fail(f"{dest} is on \"{cur}\": {e}. Move the code to a feature branch first (git switch -c feature/scaffold-{name})")
             branch = cur
     except CommandError as e:
         raise Fail(str(e))
@@ -449,7 +449,7 @@ def cmd_change(T, args):
         if not fs.dry_run:
             after_merge(f.r, T, pos[0])
     else:
-        raise Fail(f"unknown change step {sub!r} (use start, pr, push or merge)")
+        raise Fail(f"unknown change step \"{sub}\" (use start, pr, push or merge)")
 
 
 def after_merge(r: Runner, T, pr):
@@ -828,7 +828,7 @@ GCP_HELP = ("install the gcloud CLI (https://cloud.google.com/sdk/docs/install),
 def cloud_setup(cloud, r: Runner):
     c = dep.lookup(cloud)
     if not c:
-        raise Fail(f"cloud {cloud!r} is not supported; choose one of {', '.join(dep.CLOUDS)}")
+        raise Fail(f"cloud \"{cloud}\" is not supported; choose one of {', '.join(dep.CLOUDS)}")
     if not shutil.which("terraform"):
         raise Fail("terraform is not installed: https://developer.hashicorp.com/terraform/install")
     account, extra = "", []
@@ -1127,6 +1127,17 @@ def cmd_publish(T, args):
         os.chdir(d)
     except (CommandError, OSError) as e:
         raise Fail(f"no folder {d}: {e}" if isinstance(e, OSError) else str(e))
+    if person_at_terminal():
+        from .start import Asker, ask_gates_here
+        undo = ask_gates_here(Asker(T))
+        try:
+            return _publish(T, full, fs, d)
+        finally:
+            undo()
+    return _publish(T, full, fs, d)
+
+
+def _publish(T, full, fs, d):
     r, q = Runner(d, T.say, fs.dry_run), Runner(d, T.say)
 
     def ok(s):

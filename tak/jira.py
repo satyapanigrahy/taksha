@@ -49,7 +49,7 @@ def key(ref: str) -> tuple:
 def fetch(ref: str) -> Issue:
     k, base = key(ref)
     if not k:
-        raise JiraError(f"{ref!r} is not a Jira issue key or link")
+        raise JiraError(f"\"{ref}\" is not a Jira issue key or link")
     base = base or os.environ.get("JIRA_URL", "").rstrip("/")
     email, token, pat = (os.environ.get(n, "") for n in ("JIRA_EMAIL", "JIRA_API_TOKEN", "JIRA_PAT"))
     if not base or not (pat or (email and token)):

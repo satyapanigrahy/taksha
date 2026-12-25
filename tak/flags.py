@@ -52,7 +52,7 @@ class FlagSet:
                 elif val.lower() in ("0", "f", "false"):
                     self.v[n] = False
                 else:
-                    raise FlagError(f"invalid boolean value {val!r} for -{n}")
+                    raise FlagError(f"invalid boolean value \"{val}\" for -{n}")
                 continue
             if val is None:
                 if i >= len(args):

@@ -43,7 +43,7 @@ def write(dest, cloud: str) -> bool:
         return False
     src = resources.files("tak").joinpath("terraform", cloud)
     if not src.is_dir():
-        raise ValueError(f"no Terraform for cloud {cloud!r}")
+        raise ValueError(f"no Terraform for cloud \"{cloud}\"")
     dest.mkdir(parents=True, exist_ok=True)
     for f in src.iterdir():
         name = ".gitignore" if f.name == "gitignore.txt" else f.name

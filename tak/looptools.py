@@ -76,14 +76,14 @@ def read_file(s, a):
 def aws_read(s, a):
     svc, cmd = a.get("service", ""), a.get("command", "")
     if svc not in AWS_ALLOWED:
-        raise ValueError(f"service {svc!r} is not allowed")
+        raise ValueError(f"service \"{svc}\" is not allowed")
     if cmd not in AWS_ALLOWED[svc]:
         raise ValueError(f"{svc} {cmd} is not allowed (read-only calls only)")
     args = [svc, cmd]
     for f in a.get("args", "").split():
         l = f.lower()
         if l.startswith(("--endpoint-url", "--cli-input", "--profile")) or "://" in l:
-            raise ValueError(f"argument {f!r} is not allowed")
+            raise ValueError(f"argument \"{f}\" is not allowed")
         args.append(f)
     return run_aws(args + ["--output", "json", "--no-cli-pager"])[:20000]
 

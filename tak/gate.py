@@ -72,7 +72,7 @@ def approve(root, typed: str = "") -> dict:
     p = load(root)
     want = p["request"].get("confirm", "")
     if want and typed != want:
-        raise ValueError(f"confirmation did not match {want!r}; nothing was changed")
+        raise ValueError(f"confirmation did not match \"{want}\"; nothing was changed")
     _path(root).unlink()
     r = p["request"]
     audit.write(root, r["step"], r["title"], True, ref=r.get("ref", ""))

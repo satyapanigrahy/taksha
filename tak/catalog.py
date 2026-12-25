@@ -37,15 +37,15 @@ class Catalog:
         seen = set()
         for i in self.integrations:
             if not i["id"] or i["id"] in seen:
-                raise ValueError(f"bad or duplicate integration {i['id']!r}")
+                raise ValueError(f"bad or duplicate integration \"{i['id']}\"")
             seen.add(i["id"])
             if i["cloud"] not in clouds:
-                raise ValueError(f"{i['id']}: unknown cloud {i['cloud']!r}")
+                raise ValueError(f"{i['id']}: unknown cloud \"{i['cloud']}\"")
             for q in i["questions"]:
                 if q not in self.questions:
-                    raise ValueError(f"{i['id']}: unknown question {q!r}")
+                    raise ValueError(f"{i['id']}: unknown question \"{q}\"")
                 if not self.help_for(q, i):
-                    raise ValueError(f"{i['id']}: no help for question {q!r}")
+                    raise ValueError(f"{i['id']}: no help for question \"{q}\"")
 
     def cloud_ids(self) -> list:
         return [c["id"] for c in self.data["clouds"]]
