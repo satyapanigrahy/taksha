@@ -631,3 +631,395 @@ def ask_agent(a: Asker) -> str:
         chosen = pick
     a.ask_valid("Agent", default, check)
     return chosen
+
+
+# ------------------------------------------------------------ asking base / work
+def ask_base(a: Asker, path, default, branches):
+    """Which branch to start from; returns (base, new_branch)."""
+    if not path:
+        return a.ask_valid("Base branch to start from", default, check_base(path, branches)), ""
+    local = local_branch_names(path)
+
+    def need_base(v):
+        if v == "":
+            raise ValueError("a base branch is needed, like main")
+    while True:
+        v = a.ask_valid("Base branch to start from", default, need_base)
+        if v in local:
+            return v, ""
+        near = closest_branch(v, local)
+        if near and a.yes_no(f"There is no branch {v}. Did you mean {near}?", "y"):
+            return near, ""
+        if v in gitflow.PROTECTED:
+            a.say(f"There is no branch {v} in {os.path.basename(path)}, and {v} is a protected name: work happens on a feature branch. "
+                  "Type an existing branch, or a new name like feature/add-retry.")
+            continue
+        name = v
+        sug = branchname.suggest(v, local)
+        if not sug:
+            a.say(f"There is no branch {v}, and nothing usable is left to build a branch name from. "
+                  "Type an existing branch, or a new name like feature/ABC-123-add-retry.")
+            continue
+        if sug != v:
+            if a.yes_no(f"There is no branch {v}. Branch names here are lowercase with an allowed prefix (feature/, bugfix/, hotfix/, chore/, ...). "
+                        f"Use {sug} as the new branch? (n keeps {v})", "y"):
+                name = sug
+        try:
+            gitflow.valid_branch(name)
+        except ValueError as e:
+            a.say(f"There is no branch {v}, and git would not accept it as a new name ({e}). "
+                  "Use letters, digits, - _ . and / only, with no spaces: like feature/add-retry.")
+            continue
+        # A new work branch starts from the integration branch, never from another feature branch.
+        frm = integration_branch(path, local)
+        if not frm:
+            frm = default if default in local else ""
+        if not frm:
+            a.say(f"There is no branch {v} in {os.path.basename(path)}.")
+            continue
+        if a.yes_no(f"There is no branch {v}. Create {name} as your new work branch, starting from {frm}?", "y"):
+            return frm, name
+
+
+def ask_work(a: Asker):
+    """Returns (prompt, ticket, summary)."""
+    ticket = a.ask_valid("Jira ticket (key like PAY-42, or its link; Enter to skip)", "", check_ticket)
+    if ticket:
+        key, _ = jira.key(ticket)
+        if key:
+            ferr = None
+            try:
+                issue = jira.fetch(ticket)
+            except jira.JiraError as e:
+                ferr = e
+            ticket = key
+            if ferr is None:
+                a.say(f"{issue.key}: {issue.summary}")
+                extra = a.ask("Anything to add for the coding agent? (Enter to skip)", "")
+                prompt = issue.prompt()
+                if extra:
+                    prompt += ". Also: " + extra
+                return prompt, ticket, issue.summary
+            a.say(str(ferr))
+        a.say(f"Describe what {ticket} needs. An AI coding agent builds it on a new branch; nothing is pushed until you approve.")
+        prompt = a.ask("Requirements for " + ticket, "")
+        if prompt:
+            prompt = f"{ticket}: {prompt}"
+        return prompt, ticket, prompt.removeprefix(ticket + ": ")
+    a.say("Describe the feature or fix. An AI coding agent builds it on a new branch;")
+    a.say("nothing is pushed until you approve. Leave empty to make the change yourself.")
+    prompt = a.ask("Your requirements", "")
+    return prompt, "", prompt
+
+
+def publish_plan(path, branch):
+    plan = ["Check: a feature branch (not main), nothing uncommitted, your git name and email, GitHub CLI installed",
+            "Check you are signed in to GitHub; if not, start GitHub's own sign-in (tak never sees your password)"]
+    if gitflow.has_remote(path):
+        plan.append("Check the remote (origin) is reachable and find its default branch")
+    else:
+        plan += ["No remote yet: ask which account or organization, check the name is free",
+                 "Ask you, then create the private GitHub repository and push main (the PR base)"]
+    plan += ["Build and run the tests locally",
+             f"Ask you before pushing {branch} and opening the PR, then post Taksha's review on it",
+             "Merging stays with you: review the PR, then `tak change merge <number>`"]
+    return ["publish", "--path", path], plan, None
+
+
+def ask_new(a: Asker):
+    from .commands import gh_login
+    a.say("Describe the service you want. An AI coding agent builds it on a feature branch;")
+    a.say("nothing is pushed until you approve. Leave empty for the plain starter template.")
+    prompt = a.ask("Your prompt", "")
+    agent_choice = ask_agent(a) if prompt else ""
+    name_q, suggested = "Service name (e.g. orders-api)", naming.service(prompt)
+    if suggested:
+        name_q = "Service name (suggested from your prompt, Enter to accept)"
+    name = a.ask_valid(name_q, suggested, check_service_name)
+    group = a.ask_valid("Java group", "com.example", check_group)
+    port = a.ask_valid("HTTP port", "8080", check_port)
+    branch = a.ask_valid("Feature branch for the first code", "feature/scaffold-" + name, check_new_branch(""))
+    owner_q, login = "GitHub owner for a private repo (leave empty to keep it local)", gh_login()
+    if not login:
+        a.say("To publish to GitHub, sign in first with `gh auth login` (it opens your browser). You can also keep it local and publish later.")
+    else:
+        a.say(f"Signed in to GitHub as {login}. Type an organization name instead to publish there.")
+        owner_q = "GitHub owner for a private repo (Enter for your account, - to keep it local)"
+    owner = a.ask_valid(owner_q, login, check_owner)
+    keep_local = owner in ("", "-")
+    if owner == "-":
+        owner = ""
+    args = ["new", name, "--group", group, "--port", port, "--branch", branch]
+    if keep_local:
+        args.append("--local")
+    plan = [f"Create {os.path.join('.', name)} with a Spring Boot 3 / Java 21 service (package {group}, port {port})",
+            f"Give main only an empty first commit, and commit the code on {branch}"]
+    if prompt:
+        args += ["--prompt", prompt, "--agent", agent_choice]
+        plan.append(f"Ask you, then let {agent.name()} build your prompt on {branch} and commit it")
+    if owner:
+        args += ["--github", owner]
+        plan += [f"Ask you before creating the private repo github.com/{owner}/{name}", "Build and run the tests locally, with coverage",
+                 f"Ask you before opening a PR from {branch} into main, then post Taksha's review on it",
+                 "Merging stays with you: review the PR, then `tak change merge <number>`"]
+    else:
+        plan.append("Nothing is pushed; it stays on this computer until you publish it")
+    return args, plan
+
+
+def ask_existing(a: Asker):
+    where_q = "Where is the service? A GitHub URL, a folder path, or just its name"
+    state = {"repo": "", "path": "", "branches": []}
+
+    def check_where(where):
+        if where == "":
+            raise ValueError("tak needs to know which service: paste its GitHub URL, give its folder, or type its name (like employee-service)")
+        if is_repo_url(where) or is_bare_repo(where):
+            state["branches"] = remote_branches(where)
+            state["repo"] = where
+            return
+        p = find_local(a, where)
+        if not gitflow.current_branch(p):
+            raise ValueError(f'{p} has no commits yet. Commit your code there first (git add -A, then git commit -m "..."), or give another service')
+        state["path"] = p
+    a.ask_valid(where_q, "", check_where)
+    repo, path, branches = state["repo"], state["path"], state["branches"]
+    if path and a.mem is not None:
+        a.mem.keep(where_q, path)  # continue with the folder found, without searching again
+    if path:
+        name, cur = os.path.basename(path), gitflow.current_branch(path)
+        a.say(f"What do you want to do with {name}?")
+        a.say("  1) Work on a new feature or fix (from a Jira ticket or your description)")
+        a.say(f"  2) Push my branch ({cur}) to GitHub and open a PR")
+        if a.pick("Choose 1 (feature or fix) or 2 (push to GitHub)", "1", "1", "2") == "2":
+            args, plan, then = publish_plan(path, cur)
+            return args, plan, then
+    base_def = "main"
+    if path:
+        cur = gitflow.current_branch(path)
+        if cur and cur != "HEAD":
+            base_def = cur
+    if not path and base_def not in branches and branches:
+        base_def = next((b for b in ("main", "master", "develop") if b in branches), branches[0])
+    base, new_branch = ask_base(a, path, base_def, branches)
+    desc, ticket, summary = ask_work(a)
+    agent_choice = ""
+    if desc:
+        desc = clarify(a, desc)
+        agent_choice = ask_agent(a)
+    branch_q, suggested = "New branch name", gitflow.suggest_branch(ticket, summary)
+    if suggested:
+        branch_q = "New branch name (suggested, Enter to accept)"
+    branch = new_branch
+    if not branch:
+        branch = a.ask_valid(branch_q, suggested, check_new_branch(path))
+        sug = branchname.suggest(branch, local_branch_names(path)) if path else ""
+        if path and sug and sug != branch:
+            if a.yes_no(f"Branch names here are lowercase with an allowed prefix. Use {sug} instead of {branch}?", "y"):
+                branch = sug
+    dir_, remote = path, True
+    if path:
+        remote = gitflow.has_remote(path)
+        args = ["change", "start", "--path", path, "--base", base, "--branch", branch]
+        plan = [f"Ask you, then create branch {branch} from {base} in {path}"]
+    else:
+        dir_ = os.path.basename(repo).removesuffix(".git")
+        if os.path.exists(dir_):
+            dir_ += "-" + os.path.basename(branch)
+        args = ["change", "start", "--repo", repo, "--base", base, "--branch", branch, "--dir", dir_]
+        plan = [f"Ask you, then clone {repo} into {dir_}", f"Create branch {branch} from {base}"]
+    if not desc:
+        plan.append("Then you make the change, run `tak test` and `tak change pr`")
+        return args, plan, None
+    args += ["--prompt", desc, "--agent", agent_choice]
+    plan += [f"Ask you, then let {agent.name()} make your change and commit it on {branch}", "Build and run the tests locally, with coverage"]
+    if "Integration: " in desc:
+        plan.append("Then, only if you approve, try the connection to the real resource (read only: connect and read one row)")
+    if not remote:
+        plan.append("Nothing is pushed: this folder is not on GitHub yet, so tak shows how to publish it")
+        return args, plan, None
+    plan += [f"Ask you before opening a PR from {branch} into {base}, then post Taksha's review on it",
+             "Merging stays with you: review the PR, then `tak change merge <number>`"]
+    then = [dir_, "change", "pr", "--base", base, "--title", agent.subject(desc), "--body", "Opened by Taksha from this prompt:\n\n" + desc]
+    return args, plan, then
+
+
+# ------------------------------------------------------------ gates at the terminal
+def ask_gates_here(a: Asker):
+    """Make every gate ask the person at this terminal; returns the undo. Nothing
+    happens inside an AI agent, which must never answer its own gates."""
+    from .commands import State, under_agent
+    if State.terminal_prompt is not None or under_agent():
+        return lambda: None
+
+    def prompt(r: Request) -> bool:
+        if r.confirm:
+            return a.type_to_confirm(r.confirm)
+        return a.yes_no("Approve this step? (y/n)", "")
+    State.terminal_prompt = prompt
+
+    def undo():
+        State.terminal_prompt = None
+    return undo
+
+
+def offer_publish(a: Asker, path, T):
+    from .commands import run_cli
+    a.say(f"\n{os.path.basename(path)} is not on GitHub yet.")
+    if not a.yes_no("Publish it now as a private GitHub repo and open a PR into main? (y/n)", "n"):
+        a.say("Nothing was pushed. Publish later with the command above.")
+        return
+    a.say("")
+    run_cli(T, ["publish", "--path", path])
+
+
+def connection_check(T):
+    from .commands import State, run_cli
+    if State.terminal_prompt is None:
+        T.say("Next, when your credentials are set: `tak check` tries the connection (read only, after your approval).")
+        return
+    try:
+        run_cli(T, ["check"])
+    except gatemod.Declined:
+        T.say("Skipped the connection check. Run `tak check` any time.")
+
+
+# ------------------------------------------------------------ the guided start
+def cmd_start(T):
+    from .commands import State, interactive, run_cli
+    wait_on_you = False
+    start_path = Path(os.getcwd()) / ".taksha" / "start.json"
+    mem = Memory(start_path)
+    a = Asker(T, mem)
+    undo = lambda: None
+    if interactive():
+        n = upd.notice(__version__)
+        if n:
+            T.say(n)
+        undo = ask_gates_here(a)
+    root = os.getcwd()
+    state = {"waiting": False}
+    try:
+        return _start(T, a, mem, root, start_path, state)
+    except Stop as e:
+        T.say(str(e)) if False else None
+        raise
+    finally:
+        undo()
+
+
+def _start(T, a, mem, root, start_path, state):
+    from .commands import run_cli
+    args, plan, then, resumed = [], [], None, False
+    finished = lambda e: e is None or isinstance(e, (gatemod.Declined, gatemod.Pending))
+    err = None
+    try:
+        last = load_last(start_path)
+        if last:
+            when = time.strftime("%-d %b %H:%M", time.localtime(last["saved"]))
+            if last.get("args"):
+                T.say(f"Last time ({when}) this did not finish:\n  tak {quote_args(last['args'])}")
+            else:
+                T.say(f"Last time ({when}) you stopped part-way. Your answers so far:")
+            for q in last.get("order") or []:
+                T.say(f"  {q}: {short(last['answers'].get(q, ''))}")
+            pick = a.choose("Continue where you left off? (y = continue, e = change answers, n = start over)", "y", "y", "yes", "e", "n", "no")
+            if pick[0] == "y":
+                mem.load(last, True)
+                if last.get("args"):
+                    args, plan, then, resumed = last["args"], last.get("plan") or [], last.get("then"), True
+                    mem.answers, mem.order = last.get("answers") or {}, last.get("order") or []
+            elif pick[0] == "e":
+                mem.load(last, False)
+            else:
+                start_path.unlink(missing_ok=True)
+        extra_plan, from_run = [], None
+        if not resumed:
+            r, found, done = resume_run(a, root)
+            if found:
+                if not done:
+                    state["waiting"] = True
+                    return
+                T.say("Everything it needed on AWS is in place. Carrying on with your request.")
+                mem.saved["Choose 1 or 2, or describe what you want"], mem.reuse = r.prompt, True
+                from_run = r
+            answer = choice = ""
+            if from_run:
+                answer = from_run.prompt
+                choice = {"new": "1", "change": "2"}.get(from_run.footprint.intent) or a.pick("Choose 1 or 2", "", "1", "2", "new", "existing")
+            else:
+                q0 = "Choose 1 or 2, or describe what you want"
+                if not (q0 in mem.saved and mem.reuse):
+                    T.say("Taksha: what are we working on?")
+                    T.say("  Describe it in your own words. tak connects existing services to existing resources; it never creates cloud resources.")
+                    T.say("  Or type 1 (a new service) or 2 (an existing service).")
+
+                def check_first(v):
+                    if v == "":
+                        raise ValueError("describe what you want, or type 1 or 2")
+                    if v.isdigit() and v not in ("1", "2"):
+                        raise ValueError(f'"{v}" is not one of the choices (1, 2, or describe what you want)')
+                answer = a.ask_valid(q0, "", check_first)
+                choice = answer.lower()
+            choice = {"new": "1", "existing": "2"}.get(choice, choice)
+            if choice not in ("1", "2"):
+                pp = plan_from_prompt(a, root, answer)
+                if pp.get("stop"):
+                    start_path.unlink(missing_ok=True)
+                    state["waiting"] = bool(footprint.load(root) and footprint.load(root).waiting())
+                    return
+                extra_plan, choice = pp["extra_plan"], pp["choice"]
+                if not choice:
+                    choice = a.pick("Choose 1 or 2", "", "1", "2", "new", "existing")
+                mem.saved["Choose 1 or 2, or describe what you want"], mem.reuse = answer, mem.reuse
+            try:
+                if choice in ("1", "new"):
+                    args, plan = ask_new(a)
+                else:
+                    args, plan, then = ask_existing(a)
+            except (ValueError, Stop, EOFError):
+                if mem.answers:
+                    T.say("\nYour answers so far are saved. Run `tak` again here to continue from this question.")
+                raise
+            plan = plan + extra_plan
+        T.say("\nHere is what tak will do:")
+        for i, p in enumerate(plan, 1):
+            T.say(f"  {i}. {p}")
+        T.say("Command: tak " + quote_args(args))
+        if not a.yes_no("Go ahead? (y/n)", "y"):
+            T.say("Stopped. Nothing was changed.")
+            start_path.unlink(missing_ok=True)
+            return
+        T.say("")
+        mem.run = {"args": args, "plan": plan, "then": then}
+        mem.save()
+        run_cli(T, args)
+        p = argafter(args, "--path")
+        if then is None and p and from_run_interactive() and not gitflow.has_remote(p):
+            offer_publish(a, p, T)
+        if then is not None:
+            os.chdir(then[0])
+            T.say("")
+            if "Integration: " in " ".join(then):
+                connection_check(T)
+            nxt = then[1:]
+            if from_run_interactive() and nxt[:2] == ["change", "pr"]:
+                c = a.pick("Open a pull request, or just push the branch? (pr/push)", "pr", "pr", "push")
+                if c == "push":
+                    nxt = ["change", "push"]
+            run_cli(T, nxt)
+    except BaseException as e:
+        err = e
+        raise
+    finally:
+        if finished(err):
+            start_path.unlink(missing_ok=True)
+            if not state["waiting"]:
+                footprint.clear(root)
+        else:
+            T.say("\nThis run did not finish. Fix the problem above, then run `tak` again here to continue where you left off.")
+
+
+def from_run_interactive() -> bool:
+    from .commands import interactive
+    return interactive()
