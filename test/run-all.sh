@@ -47,7 +47,7 @@ plugin_check() {
 echo "Taksha test run"
 echo "==============="
 suite "Compile check"                 compile_check
-suite "Unit tests"                    python3 -m unittest discover -s test/unit -t .
+suite "Unit tests"                    python3 -m unittest discover -s test/unit -t test/unit
 suite "End-to-end CLI tests"          python3 -m unittest discover -s test/e2e -p "test_*.py"
 suite "Guardrail hook tests"          bash hooks/guard_test.sh
 suite "Install script tests"          bash test/install/install_test.sh

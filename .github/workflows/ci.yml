@@ -23,7 +23,7 @@ jobs:
       - name: Compile
         run: python -m compileall -q tak test
       - name: Unit tests
-        run: python -m unittest discover -s test/unit -t .
+        run: python -m unittest discover -s test/unit -t test/unit
       - name: End-to-end tests
         run: python -m unittest discover -s test/e2e -p "test_*.py"
       - name: Package builds and installs
