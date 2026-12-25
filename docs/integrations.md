@@ -1,6 +1,6 @@
 # Integration catalog
 
-What tak offers when someone says "connect my Spring Boot service to a resource". Data: `internal/catalog/catalog.json` (loaded by `internal/catalog`). Not wired into `tak` yet.
+What tak offers when someone says "connect my Spring Boot service to a resource". Data: `tak/data/catalog.json` (loaded by `tak/catalog.py`). Not wired into `tak` yet.
 
 ## Flow
 1. Ask the cloud (AWS first; Azure and Google Cloud are listed but marked `later`).

@@ -53,12 +53,10 @@ Every decision is appended to `.taksha/log.jsonl` (step, who, when, approved or 
 curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
 # Windows (PowerShell):
 irm https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.ps1 | iex
-# or, once the winget listing is approved:  winget install taksha
-# Go developers, any OS:
-go install github.com/satyapanigrahy/taksha/cmd/tak@latest
+# Python developers, any OS (Python 3.12+):
+pipx install git+https://github.com/satyapanigrahy/taksha
 
-# Later, to update: downloads the latest release from GitHub, checks its
-# checksum and replaces tak. No Go, no proxy settings. `tak` tells you
+# Later, to update: `tak update` installs the latest release with pip. `tak` tells you
 # (once a day) when a newer version is out; TAKSHA_NO_UPDATE_CHECK=1 turns that off.
 tak update
 
@@ -152,7 +150,7 @@ tak serve                   # prints a private link and opens it: waiting gates 
 
 `tak serve` listens on this computer only (127.0.0.1) and needs the secret link it prints in your own terminal, so another machine, another website or an AI agent cannot press its buttons. Approve runs the same `tak approve`, with the same one-time, 30-minute and type-the-name rules; the decision log marks it "(web)".
 
-Other ways to install: download a binary for macOS, Linux or Windows from [Releases](https://github.com/satyapanigrahy/taksha/releases), or, with Go installed, `go install github.com/satyapanigrahy/taksha/cmd/tak@latest`. The script checks the download's SHA-256 checksum before installing.
+tak is a Python 3.12+ program that uses only the standard library. The install scripts use `pipx` when it is there, otherwise `pip --user`. Pin a release with `TAK_VERSION=vX.Y.Z`.
 
 ### As a Claude Code plugin
 
@@ -166,7 +164,7 @@ Then use `/tak-new`, `/tak-change`, `/tak-pipeline`, `/tak-deploy` and `/tak-sta
 ## Design decisions
 
 - **Plugin first, MCP server later.** All real work lives in the `tak` CLI. The plugin (now) and an MCP server (phase 4) are thin front doors to it.
-- **Go** for a single static binary, the same ecosystem as Terraform, `gh` and `kubectl`.
+- **Python, standard library only**: easy to read and change, no dependencies to install or audit.
 - **No long-lived cloud keys.** CI uses GitHub OIDC; locally Taksha uses your own `aws`, `az` and `gcloud` logins and never stores credentials.
 - **Approval is a command, not a prompt:** `tak approve` is a separate step only you take. In Claude Code, type `! tak approve`; if Claude runs it, the hook forces Claude Code to ask you first. The hook also blocks bypass commands.
 
@@ -179,9 +177,8 @@ More in [docs/adr](docs/adr).
 commands/         slash commands (/tak-*)
 skills/           approval-gates, lifecycle
 hooks/            guardrail hook + tests
-cmd/tak/          CLI entry point
-internal/         gate, audit, console (tak serve), deploy, pipeline, gitflow, scaffold, run
-templates/        service templates (spring-boot)
+tak/              the CLI: gate, audit, console (tak serve), deploy, pipeline, gitflow, scaffold, run
+tak/templates/    service templates (spring-boot)
 docs/adr/         architecture decision records
 ```
 
@@ -199,7 +196,7 @@ docs/adr/         architecture decision records
 ```bash
 bash test/run-all.sh           # every test suite, with a pass/fail summary
 bash test/run-all.sh --quick   # skip the slow Maven template build
-go build ./cmd/tak
+python3 -m tak version
 ```
 
 See [test/README.md](test/README.md) for what each suite covers.

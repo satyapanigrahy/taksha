@@ -481,7 +481,6 @@ def clarify(a: Asker, desc: str) -> str:
 
 # ------------------------------------------------------------ prompt planning (footprint)
 def show_footprint(a: Asker, fp: footprint.Footprint):
-    a.write_line = a.say
     a.say(f"\nUnderstood as: {fp.intent}" + (f" ({fp.note})" if fp.note else ""))
     aws, repo, gh = [], [], []
     for it in fp.items:

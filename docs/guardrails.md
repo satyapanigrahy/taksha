@@ -4,7 +4,7 @@ Written 2026-12-10 from the Taksha code (repo satyapanigrahy/taksha). Verify aga
 
 ## The vocabulary
 - **Guardrail**: the umbrella word. Anything that keeps the AI agent from doing harm.
-- **Gate**: a stop sign that waits for a human. Part of the `tak` program (`internal/gate`). Example: `tak deploy` prints "I will create these resources, about $40 a month" and stops (exit code 3) until a person runs `tak approve`.
+- **Gate**: a stop sign that waits for a human. Part of the `tak` program (`tak/gate.py`). Example: `tak deploy` prints "I will create these resources, about $40 a month" and stops (exit code 3) until a person runs `tak approve`.
 - **Hook**: a plain script Claude Code runs automatically before each shell command the agent tries. Part of the Taksha Claude Code plugin, in `hooks/guard.sh` (wired by `hooks/hooks.json`). NOT the LLM: fixed rules, same answer every time. Example: `git push origin main` is blocked. It only runs when Claude Code is acting and the plugin is installed, not when a person types in their own terminal.
 - **Skill**: a written rulebook the agent reads (`skills/approval-gates/SKILL.md`). It tells, it does not enforce. The agent could ignore it.
 - **Questions in the integration catalog**: not a guardrail. They are the guided conversation that collects details (endpoint, region, where the secret is kept).

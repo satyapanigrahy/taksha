@@ -1,59 +1,40 @@
 #!/bin/sh
-# Install tak, the Taksha CLI.
+# Install tak, the Taksha CLI (a Python 3.12+ program, standard library only).
 #   curl -fsSL https://raw.githubusercontent.com/satyapanigrahy/taksha/main/install.sh | sh
-# Options (environment): TAK_VERSION=v0.1.0 to pin a version, TAK_INSTALL_DIR=/path.
+# Options (environment): TAK_VERSION=v0.4.0 to pin a release tag,
+# TAK_SOURCE=<pip source> to install from somewhere else (a folder or git URL).
 set -eu
 
 repo="satyapanigrahy/taksha"
-version="${TAK_VERSION:-latest}"
-
-os="$(uname -s | tr '[:upper:]' '[:lower:]')"
-case "$os" in
-  linux|darwin) ;;
-  *) echo "tak: unsupported OS '$os'. On Windows, run in PowerShell: irm https://raw.githubusercontent.com/$repo/main/install.ps1 | iex" >&2; exit 1 ;;
-esac
-arch="$(uname -m)"
-case "$arch" in
-  x86_64|amd64) arch=amd64 ;;
-  arm64|aarch64) arch=arm64 ;;
-  *) echo "tak: unsupported CPU '$arch'" >&2; exit 1 ;;
-esac
-
-if [ "$version" = "latest" ]; then
-  base="https://github.com/$repo/releases/latest/download"
+version="${TAK_VERSION:-}"
+if [ -n "${TAK_SOURCE:-}" ]; then
+  src="$TAK_SOURCE"
+elif [ -n "$version" ]; then
+  src="git+https://github.com/$repo@$version"
 else
-  base="https://github.com/$repo/releases/download/$version"
+  src="git+https://github.com/$repo"
 fi
-base="${TAK_DOWNLOAD_URL:-$base}"
-asset="tak_${os}_${arch}.tar.gz"
 
-tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
-echo "Downloading $asset ($version)..."
-curl -fsSL "$base/$asset" -o "$tmp/$asset"
-curl -fsSL "$base/checksums.txt" -o "$tmp/checksums.txt"
-
-expected="$(grep " $asset\$" "$tmp/checksums.txt" | cut -d' ' -f1)"
-if command -v sha256sum >/dev/null 2>&1; then
-  actual="$(sha256sum "$tmp/$asset" | cut -d' ' -f1)"
-else
-  actual="$(shasum -a 256 "$tmp/$asset" | cut -d' ' -f1)"
-fi
-if [ -z "$expected" ] || [ "$expected" != "$actual" ]; then
-  echo "tak: checksum mismatch for $asset; not installing." >&2
+py="${TAK_PYTHON:-python3}"
+if ! command -v "$py" >/dev/null 2>&1; then
+  echo "tak: Python 3.12 or newer is needed and '$py' was not found. Install it from https://www.python.org/downloads/ and run this again." >&2
   exit 1
 fi
-tar -xzf "$tmp/$asset" -C "$tmp" tak
-
-dir="${TAK_INSTALL_DIR:-}"
-if [ -z "$dir" ]; then
-  if [ -w /usr/local/bin ]; then dir=/usr/local/bin; else dir="$HOME/.local/bin"; fi
+if ! "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 12) else 1)'; then
+  echo "tak: Python 3.12 or newer is needed; found $("$py" -V 2>&1). Install a newer one from https://www.python.org/downloads/." >&2
+  exit 1
 fi
-mkdir -p "$dir"
-install -m 0755 "$tmp/tak" "$dir/tak"
-echo "Installed tak to $dir/tak"
-case ":$PATH:" in
-  *":$dir:"*) ;;
-  *) echo "Add $dir to your PATH, e.g.: export PATH=\"$dir:\$PATH\"" ;;
-esac
-"$dir/tak" version
+
+if command -v pipx >/dev/null 2>&1; then
+  echo "Installing tak with pipx..."
+  pipx install --force "$src"
+else
+  echo "Installing tak with pip (pipx is recommended: https://pipx.pypa.io)..."
+  "$py" -m pip install --user --upgrade "$src"
+fi
+
+if command -v tak >/dev/null 2>&1; then
+  tak version
+else
+  echo "Installed. If 'tak' is not found, add your Python scripts folder to PATH (pipx ensurepath, or ~/.local/bin)."
+fi
