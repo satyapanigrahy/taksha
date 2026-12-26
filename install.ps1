@@ -22,5 +22,16 @@ if (Get-Command pipx -ErrorAction SilentlyContinue) {
     & $py -m pip install --user --upgrade $src
 }
 if ($LASTEXITCODE -ne 0) { throw 'tak: the install failed.' }
+# An older (Go) tak.exe earlier on PATH would keep running instead of this one.
+# Warn and show the command to remove it; never delete anything automatically.
+$found = @(Get-Command tak -All -ErrorAction SilentlyContinue | Where-Object { $_.CommandType -eq 'Application' })
+foreach ($t in $found) {
+    $ver = (& $t.Source version 2>$null | Select-Object -First 1)
+    if ($ver -match '^tak 0\.[0-3]\.') {
+        Write-Warning "An old tak ($ver) is installed at $($t.Source) and may run instead of the new one."
+        Write-Host "Remove it with:  Remove-Item `"$($t.Source)`""
+        Write-Host "then open a new terminal and run:  tak version"
+    }
+}
 if (Get-Command tak -ErrorAction SilentlyContinue) { tak version }
 else { Write-Host "Installed. If 'tak' is not found, run 'pipx ensurepath' or add your Python Scripts folder to PATH." }
